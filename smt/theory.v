@@ -36,7 +36,7 @@ fn undecided_result() CheckResult {
 // A negative cycle is a conflict with a Farkas certificate (all coefficients
 // 1); shortest-path potentials are an integer model. Anything outside the
 // fragment is undecided, never guessed.
-pub fn check_theory(atoms []kernel.TheoryAtom, model []int) CheckResult {
+fn check_idl(atoms []kernel.TheoryAtom, model []int) CheckResult {
 	mut node := map[string]int{}
 	mut next := 1 // node 0 is the constant zero
 	for a in atoms {
@@ -174,4 +174,298 @@ pub fn check_theory(atoms []kernel.TheoryAtom, model []int) CheckResult {
 		coeffs: []int{}
 		ints:   ints
 	}
+}
+
+// --- General linear arithmetic (Fourier-Motzkin) ---------------------------
+
+enum FmStatus {
+	feasible
+	conflict
+	gave_up
+}
+
+struct FmResult {
+	status FmStatus
+	cert   map[int]int
+	model  map[string]int
+}
+
+// Ineq is `sum(coeffs[x] * x) + constant <= 0`, carrying the multipliers of
+// the original atom inequalities that produced it.
+struct Ineq {
+	coeffs   map[string]int
+	constant int
+	cert     map[int]int
+}
+
+fn ineq_from_atom(a kernel.TheoryAtom, val int) Ineq {
+	mut coeffs := map[string]int{}
+	mut constant := 0
+	if val == 1 {
+		for name, c in a.coeffs {
+			coeffs[name] = c
+		}
+		constant = a.constant
+	} else {
+		for name, c in a.coeffs {
+			coeffs[name] = -c
+		}
+		constant = 1 - a.constant
+	}
+	mut cert := map[int]int{}
+	cert[a.var_id] = 1
+	return Ineq{
+		coeffs:   coeffs
+		constant: constant
+		cert:     cert
+	}
+}
+
+fn combine(p Ineq, kp int, n Ineq, kn int) Ineq {
+	mut coeffs := map[string]int{}
+	for name, c in p.coeffs {
+		coeffs[name] += c * kp
+	}
+	for name, c in n.coeffs {
+		coeffs[name] += c * kn
+	}
+	mut clean := map[string]int{}
+	for name, c in coeffs {
+		if c != 0 {
+			clean[name] = c
+		}
+	}
+	mut cert := map[int]int{}
+	for id, c in p.cert {
+		cert[id] += c * kp
+	}
+	for id, c in n.cert {
+		cert[id] += c * kn
+	}
+	return Ineq{
+		coeffs:   clean
+		constant: p.constant * kp + n.constant * kn
+		cert:     cert
+	}
+}
+
+fn floor_div(a int, b int) int {
+	mut q := a / b
+	if a % b != 0 && a < 0 {
+		q--
+	}
+	return q
+}
+
+fn ceil_div(a int, b int) int {
+	mut q := a / b
+	if a % b != 0 && a > 0 {
+		q++
+	}
+	return q
+}
+
+const fm_big = 1 << 62
+
+fn fm_run(ineqs []Ineq, cap int) FmResult {
+	mut cur := ineqs.clone()
+	mut snapshots := [][]Ineq{}
+	mut eliminated := []string{}
+	for {
+		mut names := map[string]bool{}
+		for ineq in cur {
+			for name in ineq.coeffs.keys() {
+				names[name] = true
+			}
+		}
+		if names.len == 0 {
+			break
+		}
+		// Eliminate the variable that creates the fewest new inequalities.
+		mut best := ''
+		mut best_cost := 0
+		for name in names.keys() {
+			mut pos := 0
+			mut neg := 0
+			for ineq in cur {
+				c := ineq.coeffs[name] or { 0 }
+				if c > 0 {
+					pos++
+				} else if c < 0 {
+					neg++
+				}
+			}
+			cost := pos * neg
+			if best == '' || cost < best_cost {
+				best = name
+				best_cost = cost
+			}
+		}
+		snapshots << cur.clone()
+		eliminated << best
+		mut pos := []Ineq{}
+		mut neg := []Ineq{}
+		mut zero := []Ineq{}
+		for ineq in cur {
+			c := ineq.coeffs[best] or { 0 }
+			if c > 0 {
+				pos << ineq
+			} else if c < 0 {
+				neg << ineq
+			} else {
+				zero << ineq
+			}
+		}
+		mut next := []Ineq{}
+		next << zero
+		for p in pos {
+			for n in neg {
+				cp := p.coeffs[best]
+				cn := -n.coeffs[best]
+				combined := combine(p, cn, n, cp)
+				if combined.coeffs.len == 0 {
+					if combined.constant > 0 {
+						return FmResult{
+							status: .conflict
+							cert:   combined.cert
+							model:  map[string]int{}
+						}
+					}
+					continue
+				}
+				next << combined
+				if next.len > cap {
+					return FmResult{
+						status: .gave_up
+						cert:   map[int]int{}
+						model:  map[string]int{}
+					}
+				}
+			}
+		}
+		cur = next.clone()
+	}
+	for ineq in cur {
+		if ineq.constant > 0 {
+			return FmResult{
+				status: .conflict
+				cert:   ineq.cert
+				model:  map[string]int{}
+			}
+		}
+	}
+	// Back-substitute to get an integer point, if the bounds allow one.
+	mut values := map[string]int{}
+	for k := eliminated.len - 1; k >= 0; k-- {
+		name := eliminated[k]
+		mut lo := -fm_big
+		mut hi := fm_big
+		for ineq in snapshots[k] {
+			c := ineq.coeffs[name] or { 0 }
+			if c == 0 {
+				continue
+			}
+			mut rest := ineq.constant
+			for other, co in ineq.coeffs {
+				if other == name {
+					continue
+				}
+				rest += co * (values[other] or { 0 })
+			}
+			if c > 0 {
+				b := floor_div(-rest, c)
+				if b < hi {
+					hi = b
+				}
+			} else {
+				b := ceil_div(rest, -c)
+				if b > lo {
+					lo = b
+				}
+			}
+		}
+		if lo > hi {
+			return FmResult{
+				status: .gave_up
+				cert:   map[int]int{}
+				model:  map[string]int{}
+			}
+		}
+		values[name] = if lo > -fm_big {
+			lo
+		} else if hi < fm_big {
+			hi
+		} else {
+			0
+		}
+	}
+	return FmResult{
+		status: .feasible
+		cert:   map[int]int{}
+		model:  values
+	}
+}
+
+fn check_fm(atoms []kernel.TheoryAtom, model []int) CheckResult {
+	mut ineqs := []Ineq{}
+	for a in atoms {
+		val := model[a.var_id]
+		if val == 0 {
+			return undecided_result()
+		}
+		ineqs << ineq_from_atom(a, val)
+	}
+	res := fm_run(ineqs, 3000)
+	match res.status {
+		.conflict {
+			mut lits := []int{}
+			mut coeffs := []int{}
+			mut ids := res.cert.keys()
+			ids.sort()
+			for id in ids {
+				val := model[id]
+				lits << if val == 1 { -id } else { id }
+				coeffs << res.cert[id]
+			}
+			return CheckResult{
+				status: .conflict
+				lits:   lits
+				coeffs: coeffs
+				ints:   map[string]int{}
+			}
+		}
+		.feasible {
+			// Never claim a model without checking it against every atom.
+			for a in atoms {
+				mut sum := a.constant
+				for name, c in a.coeffs {
+					sum += c * (res.model[name] or { 0 })
+				}
+				holds := sum <= 0
+				if (holds && model[a.var_id] != 1) || (!holds && model[a.var_id] != -1) {
+					return undecided_result()
+				}
+			}
+			return CheckResult{
+				status: .ok
+				lits:   []int{}
+				coeffs: []int{}
+				ints:   res.model
+			}
+		}
+		.gave_up {
+			return undecided_result()
+		}
+	}
+}
+
+// check_theory decides an atom assignment: difference logic exactly, and
+// general linear arithmetic via Fourier-Motzkin with Farkas certificates.
+// An integer point is only reported when it was found and verified.
+pub fn check_theory(atoms []kernel.TheoryAtom, model []int) CheckResult {
+	res := check_idl(atoms, model)
+	if res.status != .undecided {
+		return res
+	}
+	return check_fm(atoms, model)
 }

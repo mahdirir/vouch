@@ -17,7 +17,7 @@ and the bit-vector core exist; the remaining SMT theories do not yet.
 - [x] DIMACS CNF input; `vouch solve` / `vouch check` CLI
 - [x] SMT-LIB2 frontend for boolean formulas, with kernel-checked Tseitin encoding
 - [x] Bit-blasting and QF_BV core operators (kernel-checked; multiplication pending)
-- [x] Integer arithmetic atoms with kernel-checked Farkas lemmas (difference logic decided; other fragments answer `unknown`)
+- [x] Integer arithmetic with kernel-checked Farkas lemmas: difference logic decided exactly, general linear arithmetic by Fourier-Motzkin (may answer `unknown`)
 - [ ] V API and V program verification
 
 ## Quickstart

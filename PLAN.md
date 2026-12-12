@@ -59,10 +59,12 @@ Rules:
 
 - The engine is CDCL with watched literals, VSIDS, phase saving, restarts and
   RUP certificates checked by the kernel; clause deletion is not in yet.
-- The arithmetic theory decides difference logic only. Other integer atoms
-  (e.g. products of two variables) end in `unknown`, never in a wrong answer.
-- Next milestones: LRAT deletions for bounded checker memory, a general LIA
-  theory solver (simplex), arrays and quantifiers.
+- The arithmetic theory decides difference logic exactly. General linear
+  arithmetic goes through Fourier-Motzkin with Farkas certificates, so it is
+  sound but incomplete on integers: cases that need cuts end in `unknown`,
+  never in a wrong answer. Nonlinear terms are rejected.
+- Next milestones: LRAT deletions for bounded checker memory, a simplex-based
+  LIA solver with cuts, arrays and quantifiers.
 - Bit-vector multiplication, arrays and quantifiers are not implemented yet.
 
 ## Non-goals

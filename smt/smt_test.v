@@ -61,3 +61,30 @@ fn test_arith_nonlinear_is_rejected() {
 	}
 	assert false
 }
+
+fn test_general_lia_unsat() {
+	check_unsat('(declare-const x Int)
+(assert (<= (* 2 x) 3))
+(assert (>= x 2))
+')
+}
+
+fn test_general_lia_two_vars_unsat() {
+	check_unsat('(declare-const x Int)
+(declare-const y Int)
+(assert (<= (+ x y) 2))
+(assert (>= x 1))
+(assert (>= y 2))
+')
+}
+
+fn test_general_lia_sat_model() {
+	out := solve('(declare-const x Int)
+(assert (<= (* 2 x) 10))
+(assert (>= x 3))
+') or {
+		panic('${err}')
+	}
+	assert out.status == .sat
+	assert out.ints['x'] >= 3 && out.ints['x'] <= 5
+}
