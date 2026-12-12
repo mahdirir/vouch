@@ -36,3 +36,13 @@ fn quad(a int) int {
 	assert c == double(double(a))
 	return c
 }
+
+fn triple(a int) int {
+	return a + a + a
+}
+
+fn check_inline(a int) int {
+	t := triple(a)
+	assert t == 3 * a
+	return t
+}

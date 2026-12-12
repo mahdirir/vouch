@@ -52,13 +52,31 @@ fn check_file(path string) !Summary {
 	doc := json2.decode[AstDoc](res.output, json2.DecoderOptions{}) or {
 		return error('cannot parse the AST: ${err}')
 	}
+	mut fns := map[string]AstNode{}
+	for f in doc.files {
+		for node in f.children {
+			if node.kind == 'fn_decl' {
+				fns[node.value] = node
+			}
+		}
+	}
+	// A function may be inlined only if every call to it is an assignment RHS;
+	// otherwise some occurrences would stay uninterpreted and lose congruence.
+	mut blocked := map[string]bool{}
+	for f in doc.files {
+		for node in f.children {
+			if node.kind == 'fn_decl' {
+				scan_calls(node.children, false, mut blocked)
+			}
+		}
+	}
 	mut total := Summary{}
 	for f in doc.files {
 		for node in f.children {
 			if node.kind != 'fn_decl' {
 				continue
 			}
-			s := check_fn(node)
+			s := check_fn(node, fns, blocked)
 			total.checks += s.checks
 			total.proved += s.proved
 		}
@@ -66,11 +84,13 @@ fn check_file(path string) !Summary {
 	return total
 }
 
-fn check_fn(f AstNode) Summary {
+fn check_fn(f AstNode, fns map[string]AstNode, blocked map[string]bool) Summary {
+	mut counter := [0]
+	stmts := inline_stmts(f.children, fns, blocked, mut counter)
 	// symbols maps a name to its arity: -1 for a value, n >= 0 for a function
 	mut symbols := map[string]int{}
 	mut s := Summary{}
-	walk_stmts(f.children, []string{}, map[string]string{}, mut symbols, mut s)
+	walk_stmts(stmts, []string{}, map[string]string{}, mut symbols, mut s)
 	return s
 }
 
@@ -358,6 +378,176 @@ fn expr_smt(n AstNode, versions map[string]string, mut symbols map[string]int) !
 		}
 		else {
 			return error('unsupported expression kind `${n.kind}`')
+		}
+	}
+}
+
+// --- Inlining simple calls -------------------------------------------------
+//
+// A call `y := f(args)` is inlined when f is non-recursive and straight-line,
+// ending in a single return. Callee locals are renamed with an `!inl` marker,
+// so they can never capture caller variables.
+
+fn calls_name(nodes []AstNode, name string) bool {
+	for n in nodes {
+		if n.kind == 'call' && n.children.len > 0 && n.children[0].kind == 'ident'
+			&& n.children[0].value == name {
+			return true
+		}
+		if calls_name(n.children, name) {
+			return true
+		}
+	}
+	return false
+}
+
+fn rename_idents(nodes []AstNode, renames map[string]string) []AstNode {
+	mut out := []AstNode{}
+	for n in nodes {
+		value := if n.kind == 'ident' && n.value in renames { renames[n.value] } else { n.value }
+		out << AstNode{
+			kind:     n.kind
+			value:    value
+			op:       n.op
+			children: rename_idents(n.children, renames)
+		}
+	}
+	return out
+}
+
+fn inline_call(lhs string, call AstNode, f AstNode, mut counter []int) []AstNode {
+	mut params := []AstNode{}
+	mut body := []AstNode{}
+	for ch in f.children {
+		if ch.kind == 'param' {
+			params << ch
+		} else {
+			body << ch
+		}
+	}
+	if call.children.len - 1 != params.len || body.len == 0 {
+		return []
+	}
+	last := body[body.len - 1]
+	if last.kind != 'return_stmt' || last.children.len != 1 {
+		return []
+	}
+	for k in 0 .. body.len - 1 {
+		if body[k].kind !in ['decl_assign', 'assign', 'assign_stmt', 'assert_stmt'] {
+			return []
+		}
+	}
+	n := counter[0]
+	counter[0]++
+	if n > 200 {
+		return []
+	}
+	mut renames := map[string]string{}
+	for p in params {
+		renames[p.value] = '${p.value}!inl${n}'
+	}
+	mut assigned := map[string]bool{}
+	assigned_names(body, mut assigned)
+	for name in assigned.keys() {
+		if name !in renames {
+			renames[name] = '${name}!inl${n}'
+		}
+	}
+	mut out := []AstNode{}
+	for k, p in params {
+		out << AstNode{
+			kind:     'decl_assign'
+			value:    ''
+			op:       'none'
+			children: [
+				AstNode{
+					kind:     'ident'
+					value:    renames[p.value]
+					op:       'none'
+					children: []AstNode{}
+				},
+				call.children[k + 1],
+			]
+		}
+	}
+	for k in 0 .. body.len - 1 {
+		renamed := rename_idents([body[k]], renames)
+		out << renamed[0]
+	}
+	ret := rename_idents([last.children[0]], renames)
+	out << AstNode{
+		kind:     'decl_assign'
+		value:    ''
+		op:       'none'
+		children: [
+			AstNode{
+				kind:     'ident'
+				value:    lhs
+				op:       'none'
+				children: []AstNode{}
+			},
+			ret[0],
+		]
+	}
+	return out
+}
+
+fn inline_stmts(stmts []AstNode, fns map[string]AstNode, blocked map[string]bool, mut counter []int) []AstNode {
+	mut out := []AstNode{}
+	for stmt in stmts {
+		if stmt.kind in ['decl_assign', 'assign_stmt', 'assign'] && stmt.children.len == 2
+			&& stmt.children[0].kind == 'ident' && stmt.children[1].kind == 'call' {
+			call := stmt.children[1]
+			if call.children.len >= 1 && call.children[0].kind == 'ident' {
+				fname := call.children[0].value
+				if fname in fns && !blocked[fname] && !calls_name(fns[fname].children, fname) {
+					inlined := inline_call(stmt.children[0].value, call, fns[fname], mut
+						counter)
+					if inlined.len > 0 {
+						out << inline_stmts(inlined, fns, blocked, mut counter)
+						continue
+					}
+				}
+			}
+		}
+		mut node := stmt
+		if node.children.len > 0 {
+			mut kids := []AstNode{}
+			for ch in node.children {
+				if ch.kind == 'block' {
+					kids << AstNode{
+						kind:     'block'
+						value:    ch.value
+						op:       ch.op
+						children: inline_stmts(ch.children, fns, blocked, mut counter)
+					}
+				} else {
+					kids << ch
+				}
+			}
+			node = AstNode{
+				kind:     node.kind
+				value:    node.value
+				op:       node.op
+				children: kids
+			}
+		}
+		out << node
+	}
+	return out
+}
+
+// scan_calls marks a function as blocked when any call to it is not the whole
+// right-hand side of an assignment, since then it must stay uninterpreted.
+fn scan_calls(nodes []AstNode, inlineable_ctx bool, mut blocked map[string]bool) {
+	for n in nodes {
+		if n.kind == 'call' && n.children.len > 0 && n.children[0].kind == 'ident'
+			&& !inlineable_ctx {
+			blocked[n.children[0].value] = true
+		}
+		for k, ch in n.children {
+			ctx := n.kind in ['decl_assign', 'assign', 'assign_stmt'] && k == 1
+			scan_calls([ch], ctx, mut blocked)
 		}
 	}
 }

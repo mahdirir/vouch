@@ -75,8 +75,9 @@ Rules:
 - Quantifiers are not implemented yet.
 - vcheck (the V front end) handles integer code with `assert`, assignments,
   if/else and `for cond` loops whose invariants are asserts before the loop.
-  Function calls are modeled as uninterpreted functions (sound, incomplete).
-  It does not handle break/continue or sort checking yet.
+  Straight-line calls are inlined; other calls are modeled as uninterpreted
+  functions (sound, incomplete). It does not handle break/continue or sort
+  checking yet.
 
 ## Non-goals
 
