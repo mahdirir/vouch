@@ -6,14 +6,17 @@ pub enum SortKind {
 	bool_sort
 	bv_sort
 	int_sort
+	uf_sort
 }
 
-// Decl is one declared constant. width is the bit width for bv_sort.
+// Decl is one declared constant or function. width is the bit width for
+// bv_sort, arity is the number of arguments for uf_sort.
 pub struct Decl {
 pub:
 	name  string
 	kind  SortKind
 	width int
+	arity int
 }
 
 struct Sort {
@@ -52,6 +55,14 @@ mut:
 fn (mut a AtomVars) collect(t kernel.Term) ! {
 	if t.kind == .int_le || t.kind == .int_lt {
 		key := kernel.arith_atom_key(t)!
+		if key !in a.vars {
+			a.vars[key] = a.next
+			a.next++
+		}
+		return
+	}
+	if t.kind == .uf_eq {
+		key := kernel.uf_eq_key(t)
 		if key !in a.vars {
 			a.vars[key] = a.next
 			a.next++
@@ -116,7 +127,11 @@ fn parse_sort(s Sexp) !Sort {
 				width: 0
 			}
 		}
-		return error('unsupported sort `${s.val}`')
+		// Any other sort name is an uninterpreted sort.
+		return Sort{
+			kind:  .uf_sort
+			width: 0
+		}
 	}
 	if s.items.len != 3 {
 		return error('unsupported sort')
@@ -166,6 +181,7 @@ pub fn parse_script(text string) !Script {
 					name:  name
 					kind:  sort.kind
 					width: sort.width
+					arity: 0
 				}
 			}
 			'declare-fun' {
@@ -173,10 +189,17 @@ pub fn parse_script(text string) !Script {
 					return error('declare-fun expects 3 arguments')
 				}
 				name := atom_name(args[0])!
-				if !args[1].is_list || args[1].items.len != 0 {
-					return error('declare-fun with arguments is not supported yet')
+				if !args[1].is_list {
+					return error('declare-fun expects an argument sort list')
+				}
+				arity := args[1].items.len
+				for a in args[1].items {
+					parse_sort(a)!
 				}
 				sort := parse_sort(args[2])!
+				if arity > 0 && sort.kind != .uf_sort {
+					return error('functions returning non-uninterpreted sorts are not supported yet')
+				}
 				if name in seen {
 					return error('duplicate declaration `${name}`')
 				}
@@ -185,6 +208,7 @@ pub fn parse_script(text string) !Script {
 					name:  name
 					kind:  sort.kind
 					width: sort.width
+					arity: arity
 				}
 			}
 			'define-fun' {
@@ -219,7 +243,8 @@ pub fn parse_script(text string) !Script {
 				assertions << term_of(args[0], ctx)!
 			}
 			'set-logic', 'set-option', 'set-info', 'check-sat', 'exit', 'get-model',
-			'get-value', 'get-unsat-core', 'get-proof', 'get-info', 'get-option', 'echo' {
+			'get-value', 'get-unsat-core', 'get-proof', 'get-info', 'get-option', 'echo',
+			'declare-sort' {
 				// accepted, no effect
 			}
 			else {
@@ -288,6 +313,9 @@ fn eq_term(a kernel.Term, b kernel.Term) kernel.Term {
 	if kernel.is_int(a) || kernel.is_int(b) {
 		return kernel.conj([kernel.int_le(a, b), kernel.int_le(b, a)])
 	}
+	if kernel.is_uf(a) || kernel.is_uf(b) {
+		return kernel.uf_eq(a, b)
+	}
 	return kernel.bv_eq(a, b)
 }
 
@@ -320,6 +348,7 @@ fn term_of(s Sexp, ctx TermCtx) !kernel.Term {
 					.bool_sort { return kernel.atom(s.val) }
 					.bv_sort { return kernel.bv_var(s.val, d.width) }
 					.int_sort { return kernel.int_var(s.val) }
+					.uf_sort { return kernel.uf_app(s.val, []Term{}) }
 				}
 			}
 		}
@@ -426,6 +455,14 @@ fn term_of(s Sexp, ctx TermCtx) !kernel.Term {
 			macros: ctx.macros
 		}
 		return term_of(m.body, call_ctx)!
+	}
+	for d in ctx.decls {
+		if d.name == op && d.kind == .uf_sort {
+			if d.arity != args.len {
+				return error('${op} expects ${d.arity} arguments')
+			}
+			return kernel.uf_app(op, args)
+		}
 	}
 	match op {
 		'not' {

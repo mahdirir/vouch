@@ -62,6 +62,38 @@ fn test_arith_nonlinear_is_rejected() {
 	assert false
 }
 
+fn test_uf_unsat_transitivity() {
+	check_unsat('(declare-sort U 0)
+(declare-const a U)
+(declare-const b U)
+(declare-const c U)
+(assert (= a b))
+(assert (= b c))
+(assert (distinct a c))
+')
+}
+
+fn test_uf_congruence_unsat() {
+	check_unsat('(declare-sort U 0)
+(declare-fun f (U) U)
+(declare-const a U)
+(declare-const b U)
+(assert (= a b))
+(assert (distinct (f a) (f b)))
+')
+}
+
+fn test_uf_sat() {
+	out := solve('(declare-sort U 0)
+(declare-const a U)
+(declare-const b U)
+(assert (= a b))
+') or {
+		panic('${err}')
+	}
+	assert out.status == .sat
+}
+
 fn test_general_lia_unsat() {
 	check_unsat('(declare-const x Int)
 (assert (<= (* 2 x) 3))

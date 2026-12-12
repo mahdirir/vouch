@@ -18,6 +18,7 @@ and the bit-vector core exist; the remaining SMT theories do not yet.
 - [x] SMT-LIB2 frontend for boolean formulas, with kernel-checked Tseitin encoding
 - [x] Bit-blasting and QF_BV core operators (kernel-checked: arithmetic, shifts, signed comparisons, extend/repeat/rotate)
 - [x] Integer arithmetic with kernel-checked Farkas lemmas: difference logic decided exactly, general linear arithmetic by Fourier-Motzkin (may answer `unknown`)
+- [x] Uninterpreted functions (`QF_UF`) with kernel-checked congruence lemmas
 - [ ] V API and V program verification
 
 ## Quickstart

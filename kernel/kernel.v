@@ -1597,8 +1597,8 @@ pub fn check_farkas(atoms []TheoryAtom, step FarkasStep) !bool {
 	return true
 }
 
-// ProofStep is either a unit-propagation step or a theory lemma.
-pub type ProofStep = FarkasStep | RupStep
+// ProofStep is a unit-propagation step or a theory lemma.
+pub type ProofStep = CongruenceStep | FarkasStep | RupStep
 
 pub fn format_proof(steps []ProofStep) string {
 	mut out := ''
@@ -1606,6 +1606,7 @@ pub fn format_proof(steps []ProofStep) string {
 		out += match s {
 			RupStep { s.str() }
 			FarkasStep { s.str() }
+			CongruenceStep { s.str() }
 		}
 		out += '\n'
 	}
@@ -1640,6 +1641,22 @@ pub fn parse_proof(text string) ![]ProofStep {
 				id:     toks[1].int()
 				lits:   lits
 				coeffs: coeffs
+			})
+			continue
+		}
+		if toks[0] == 'g' {
+			if toks.len < 3 {
+				return error('expected "g <id> <lits...> 0"')
+			}
+			mut lits := []int{}
+			mut i := 2
+			for i < toks.len && toks[i] != '0' {
+				lits << toks[i].int()
+				i++
+			}
+			steps << ProofStep(CongruenceStep{
+				id:   toks[1].int()
+				lits: lits
 			})
 			continue
 		}
@@ -1710,10 +1727,16 @@ fn check_rup_step(mut clauses map[int][]int, step RupStep) !bool {
 	return conflict || inconsistent
 }
 
-// check_proof verifies a mixed certificate: RUP steps are checked against the
-// clause database, Farkas steps against the arithmetic atoms, and both add
-// their clause to the database for later steps.
+// check_proof verifies a certificate without uninterpreted-function lemmas.
 pub fn check_proof(cnf [][]int, atoms []TheoryAtom, steps []ProofStep) !bool {
+	return check_proof_with_eqs(cnf, atoms, []TheoryEq{}, steps)
+}
+
+// check_proof_with_eqs verifies a mixed certificate: RUP steps are checked
+// against the clause database, Farkas steps against the arithmetic atoms,
+// congruence steps against the equality atoms, and every step adds its clause
+// to the database for later steps.
+pub fn check_proof_with_eqs(cnf [][]int, atoms []TheoryAtom, eqs []TheoryEq, steps []ProofStep) !bool {
 	mut clauses := map[int][]int{}
 	for i, c in cnf {
 		clauses[i + 1] = normalize(c)
@@ -1734,6 +1757,16 @@ pub fn check_proof(cnf [][]int, atoms []TheoryAtom, steps []ProofStep) !bool {
 					return error('clause id ${step.id} already exists')
 				}
 				check_farkas(atoms, step)!
+				clauses[step.id] = normalize(step.lits)
+			}
+			CongruenceStep {
+				if step.id <= 0 {
+					return error('invalid clause id ${step.id}')
+				}
+				if step.id in clauses {
+					return error('clause id ${step.id} already exists')
+				}
+				check_congruence(eqs, step)!
 				clauses[step.id] = normalize(step.lits)
 			}
 		}

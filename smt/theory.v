@@ -459,13 +459,170 @@ fn check_fm(atoms []kernel.TheoryAtom, model []int) CheckResult {
 	}
 }
 
-// check_theory decides an atom assignment: difference logic exactly, and
-// general linear arithmetic via Fourier-Motzkin with Farkas certificates.
-// An integer point is only reported when it was found and verified.
-pub fn check_theory(atoms []kernel.TheoryAtom, model []int) CheckResult {
+// check_theory decides an atom assignment: uninterpreted equalities by
+// congruence closure, difference logic exactly, and general linear arithmetic
+// via Fourier-Motzkin with Farkas certificates. An integer point is only
+// reported when it was found and verified.
+pub fn check_theory(atoms []kernel.TheoryAtom, eqs []kernel.TheoryEq, model []int) CheckResult {
+	if eqs.len > 0 {
+		euf := check_euf(eqs, model)
+		if euf.status == .conflict {
+			return euf
+		}
+	}
 	res := check_idl(atoms, model)
 	if res.status != .undecided {
 		return res
 	}
 	return check_fm(atoms, model)
+}
+
+// --- Uninterpreted functions ----------------------------------------------
+
+struct EufEngine {
+mut:
+	terms  []kernel.Term
+	ids    map[string]int
+	parent []int
+	reason []map[int]bool
+}
+
+fn (mut c EufEngine) add(t kernel.Term) int {
+	key := kernel.uf_key(t)
+	if key in c.ids {
+		return c.ids[key]
+	}
+	id := c.terms.len
+	c.terms << t
+	c.ids[key] = id
+	c.parent << id
+	c.reason << map[int]bool{}
+	for a in t.args {
+		c.add(a)
+	}
+	return id
+}
+
+fn (mut c EufEngine) find(x int) int {
+	mut root := x
+	for c.parent[root] != root {
+		root = c.parent[root]
+	}
+	mut y := x
+	for c.parent[y] != y {
+		next := c.parent[y]
+		c.parent[y] = root
+		y = next
+	}
+	return root
+}
+
+fn (mut c EufEngine) union(a int, b int, why map[int]bool) {
+	ra := c.find(a)
+	rb := c.find(b)
+	if ra == rb {
+		return
+	}
+	mut merged := map[int]bool{}
+	for r, _ in c.reason[ra] {
+		merged[r] = true
+	}
+	for r, _ in c.reason[rb] {
+		merged[r] = true
+	}
+	for r, _ in why {
+		merged[r] = true
+	}
+	c.parent[rb] = ra
+	c.reason[ra] = merged
+}
+
+struct Disequality {
+	var_id int
+	left   int
+	right  int
+}
+
+// check_euf closes the assumed equalities under congruence. A violated assumed
+// disequality yields a congruence lemma: the negations of the equalities that
+// merge its sides, plus the disequality atom itself. Congruence conflicts carry
+// no Farkas coefficients.
+fn check_euf(eqs []kernel.TheoryEq, model []int) CheckResult {
+	mut c := EufEngine{
+		ids: map[string]int{}
+	}
+	mut diseqs := []Disequality{}
+	for q in eqs {
+		val := model[q.var_id]
+		if val == 0 {
+			return undecided_result()
+		}
+		li := c.add(q.left)
+		ri := c.add(q.right)
+		if val == -1 {
+			diseqs << Disequality{
+				var_id: q.var_id
+				left:   li
+				right:  ri
+			}
+		} else {
+			mut why := map[int]bool{}
+			why[q.var_id] = true
+			c.union(li, ri, why)
+		}
+	}
+	for {
+		mut changed := false
+		mut sigs := map[string]int{}
+		snapshot := c.terms.clone()
+		for i, t in snapshot {
+			if t.kind != .uf_app {
+				continue
+			}
+			mut sig := t.name + '('
+			for a in t.args {
+				sig += '${c.find(c.ids[kernel.uf_key(a)])},'
+			}
+			sig += ')'
+			if sig in sigs {
+				other := sigs[sig]
+				if c.find(other) != c.find(i) {
+					mut why := map[int]bool{}
+					for k in 0 .. t.args.len {
+						ra := c.find(c.ids[kernel.uf_key(snapshot[other].args[k])])
+						for r, _ in c.reason[ra] {
+							why[r] = true
+						}
+					}
+					c.union(c.find(other), c.find(i), why)
+					changed = true
+				}
+			} else {
+				sigs[sig] = i
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	for d in diseqs {
+		if c.find(d.left) == c.find(d.right) {
+			mut lits := [d.var_id]
+			for r, _ in c.reason[c.find(d.left)] {
+				lits << -r
+			}
+			return CheckResult{
+				status: .conflict
+				lits:   lits
+				coeffs: []int{}
+				ints:   map[string]int{}
+			}
+		}
+	}
+	return CheckResult{
+		status: .ok
+		lits:   []int{}
+		coeffs: []int{}
+		ints:   map[string]int{}
+	}
 }

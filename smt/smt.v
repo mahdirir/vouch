@@ -41,6 +41,9 @@ pub fn (o SmtOutcome) model_str() string {
 					out += '(${d.name} ${o.ints[d.name]}) '
 				}
 			}
+			.uf_sort {
+				// uninterpreted values have no printable model yet
+			}
 		}
 	}
 	return out.trim_space()
@@ -66,6 +69,7 @@ pub fn solve(text string) !SmtOutcome {
 	vars := script.atom_vars()!
 	clauses := kernel.encode(script.assertions, vars)!
 	atoms := kernel.theory_atoms(script.assertions, vars)!
+	eqs := kernel.theory_eqs(script.assertions, vars)!
 	mut cnf := clauses.clone()
 	mut steps := []kernel.ProofStep{}
 	for {
@@ -88,16 +92,24 @@ pub fn solve(text string) !SmtOutcome {
 				}
 			}
 			.sat {
-				tres := check_theory(atoms, res.model)
+				tres := check_theory(atoms, eqs, res.model)
 				match tres.status {
 					.conflict {
 						id := cnf.len + 1
 						cnf << tres.lits
-						steps << kernel.ProofStep(kernel.FarkasStep{
-							id:     id
-							lits:   tres.lits
-							coeffs: tres.coeffs
-						})
+						if tres.coeffs.len == 0 {
+							// congruence conflict
+							steps << kernel.ProofStep(kernel.CongruenceStep{
+								id:   id
+								lits: tres.lits
+							})
+						} else {
+							steps << kernel.ProofStep(kernel.FarkasStep{
+								id:     id
+								lits:   tres.lits
+								coeffs: tres.coeffs
+							})
+						}
 					}
 					.ok {
 						return SmtOutcome{
@@ -128,6 +140,7 @@ pub fn check_proof(text string, proof_text string) !bool {
 	vars := script.atom_vars()!
 	clauses := kernel.encode(script.assertions, vars)!
 	atoms := kernel.theory_atoms(script.assertions, vars)!
+	eqs := kernel.theory_eqs(script.assertions, vars)!
 	steps := kernel.parse_proof(proof_text)!
-	return kernel.check_proof(clauses, atoms, steps)
+	return kernel.check_proof_with_eqs(clauses, atoms, eqs, steps)
 }

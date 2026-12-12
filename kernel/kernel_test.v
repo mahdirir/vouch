@@ -157,6 +157,45 @@ fn test_congruence_accepts_transitivity() {
 	assert (check_congruence(eqs, bad) or { false }) == false
 }
 
+fn test_proof_with_congruence_step() {
+	// CNF: (1) x=y, (2) y=z, (3) not x=z
+	cnf := [[1], [2], [-3]]
+	eqs := [
+		TheoryEq{
+			var_id: 1
+			left:   uf_app('x', [])
+			right:  uf_app('y', [])
+		},
+		TheoryEq{
+			var_id: 2
+			left:   uf_app('y', [])
+			right:  uf_app('z', [])
+		},
+		TheoryEq{
+			var_id: 3
+			left:   uf_app('x', [])
+			right:  uf_app('z', [])
+		},
+	]
+	// congruence lemma: (not 1 or not 2 or 3)
+	cong := CongruenceStep{
+		id:   4
+		lits: [-1, -2, 3]
+	}
+	// RUP empty: hints 1 and 2 are unit, 3 is unit, 4 conflicts
+	empty := RupStep{
+		id:    5
+		lits:  []
+		hints: [1, 2, 3, 4]
+	}
+	steps := [ProofStep(cong), ProofStep(empty)]
+	ok := check_proof_with_eqs(cnf, []TheoryAtom{}, eqs, steps) or { panic('${err}') }
+	assert ok
+	// The proof text round-trips through the parser.
+	parsed := parse_proof(format_proof(steps)) or { panic('${err}') }
+	assert parsed.len == 2
+}
+
 fn test_congruence_accepts_function_congruence() {
 	// atoms: 1 = (x = y), 2 = (f x = f y)
 	eqs := [

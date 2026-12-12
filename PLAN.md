@@ -65,7 +65,9 @@ Rules:
   never in a wrong answer. Nonlinear terms are rejected.
 - Next milestones: LRAT deletions for bounded checker memory, a simplex-based
   LIA solver with cuts, arrays and quantifiers.
-- Bit-vector multiplication, arrays and quantifiers are not implemented yet.
+- Uninterpreted functions are supported, but sorts are not checked and the
+  kernel does not yet share equalities across theories (Nelson-Oppen).
+- Arrays and quantifiers are not implemented yet.
 
 ## Non-goals
 

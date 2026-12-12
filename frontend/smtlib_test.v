@@ -18,6 +18,29 @@ fn test_parse_propositional_script() {
 	assert script.assertions[0].kind == .conj
 }
 
+fn test_parse_uf_script() {
+	script := parse_script('(declare-sort U 0)
+(declare-fun f (U) U)
+(declare-const a U)
+(assert (= (f a) a))
+') or {
+		panic('${err}')
+	}
+	assert script.decls.len == 2
+	assert script.decls[0].kind == .uf_sort
+	assert script.decls[0].arity == 1
+	assert script.assertions.len == 1
+	assert script.assertions[0].kind == .uf_eq
+	vars := script.atom_vars() or { panic('${err}') }
+	mut eq_atoms := 0
+	for key in vars.keys() {
+		if key.starts_with('u;') {
+			eq_atoms++
+		}
+	}
+	assert eq_atoms == 1
+}
+
 fn test_parse_int_script() {
 	script := parse_script('(declare-const x Int)
 (declare-const y Int)
