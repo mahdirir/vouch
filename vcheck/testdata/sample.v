@@ -12,3 +12,16 @@ fn add(a int, b int) int {
 	assert c == a + b
 	return c
 }
+
+fn sum_to(n int) int {
+	mut s := 0
+	mut i := 0
+	assert s >= 0
+	assert i >= 0
+	for i < n {
+		s = s + i
+		i = i + 1
+	}
+	assert s >= 0
+	return s
+}

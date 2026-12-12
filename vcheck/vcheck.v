@@ -89,8 +89,17 @@ fn current_name(versions map[string]string, name string) string {
 fn walk_stmts(stmts []AstNode, assumptions []string, versions map[string]string, mut decls map[string]bool, mut s Summary) {
 	mut current := assumptions.clone()
 	mut vars := copy_versions(versions)
+	// asserts directly before a loop are its invariants
+	mut pending := []AstNode{}
 	for i := 0; i < stmts.len; i++ {
 		stmt := stmts[i]
+		if stmt.kind == 'for_stmt' {
+			walk_loop(stmt, pending, stmts[i + 1..], current, vars, mut decls, mut s)
+			return
+		}
+		if stmt.kind != 'assert_stmt' {
+			pending = []
+		}
 		match stmt.kind {
 			'decl_assign', 'assign_stmt', 'assign' {
 				if stmt.children.len != 2 || stmt.children[0].kind != 'ident' {
@@ -110,6 +119,7 @@ fn walk_stmts(stmts []AstNode, assumptions []string, versions map[string]string,
 			'assert_stmt' {
 				if stmt.children.len == 1 {
 					check_assert(stmt.children[0], current, vars, mut decls, mut s)
+					pending << stmt
 				}
 			}
 			'return_stmt' {
@@ -141,6 +151,91 @@ fn walk_stmts(stmts []AstNode, assumptions []string, versions map[string]string,
 			else {}
 		}
 	}
+}
+
+fn find_kinds(nodes []AstNode, kinds []string) bool {
+	for n in nodes {
+		if n.kind in kinds {
+			return true
+		}
+		if find_kinds(n.children, kinds) {
+			return true
+		}
+	}
+	return false
+}
+
+fn assigned_names(nodes []AstNode, mut names map[string]bool) {
+	for n in nodes {
+		if n.kind in ['decl_assign', 'assign_stmt', 'assign'] && n.children.len == 2
+			&& n.children[0].kind == 'ident' {
+			names[n.children[0].value] = true
+		}
+		assigned_names(n.children, mut names)
+	}
+}
+
+// walk_loop verifies a loop whose invariants are the asserts directly before
+// it: the body is checked under the invariants and the condition, and the code
+// after the loop under havoced variables that still satisfy the invariants.
+fn walk_loop(stmt AstNode, invariants []AstNode, rest []AstNode, current []string, vars map[string]string, mut decls map[string]bool, mut s Summary) {
+	if stmt.children.len < 4 || invariants.len == 0 {
+		eprintln('loop without invariants (put asserts before it), skipping')
+		walk_stmts(rest, current, vars, mut decls, mut s)
+		return
+	}
+	if stmt.children[0].kind != 'empty' || stmt.children[2].kind != 'empty' {
+		eprintln('unsupported loop form (only "for cond" is supported), skipping')
+		walk_stmts(rest, current, vars, mut decls, mut s)
+		return
+	}
+	mut body := []AstNode{}
+	for k in 3 .. stmt.children.len {
+		body << stmt.children[k]
+	}
+	jumps := find_kinds(body, ['break_stmt', 'continue_stmt'])
+	if jumps {
+		eprintln('loop with break/continue, skipping')
+		walk_stmts(rest, current, vars, mut decls, mut s)
+		return
+	}
+	cond := expr_smt(stmt.children[1], vars, mut decls) or {
+		eprintln('unsupported loop condition: ${err}')
+		walk_stmts(rest, current, vars, mut decls, mut s)
+		return
+	}
+	// body: assume invariants and the condition, then re-establish them
+	mut body_path := current.clone()
+	for inv in invariants {
+		goal := expr_smt(inv.children[0], vars, mut decls) or { '' }
+		if goal != '' {
+			body_path << goal
+		}
+	}
+	body_path << cond
+	mut body_stmts := body.clone()
+	for inv in invariants {
+		body_stmts << inv
+	}
+	walk_stmts(body_stmts, body_path, vars, mut decls, mut s)
+	// after: havoc whatever the body may assign, then assume the invariants
+	mut assigned := map[string]bool{}
+	assigned_names(body, mut assigned)
+	mut mut_vars := copy_versions(vars)
+	for name in assigned.keys() {
+		new_name := '${name}!${decls.len}'
+		decls[new_name] = true
+		mut_vars[name] = new_name
+	}
+	mut after_path := current.clone()
+	for inv in invariants {
+		goal := expr_smt(inv.children[0], mut_vars, mut decls) or { '' }
+		if goal != '' {
+			after_path << goal
+		}
+	}
+	after_path << '(not ${cond})'
+	walk_stmts(rest, after_path, mut_vars, mut decls, mut s)
 }
 
 fn walk_block(block AstNode, rest []AstNode, assumptions []string, versions map[string]string, mut decls map[string]bool, mut s Summary) {
