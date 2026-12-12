@@ -11,7 +11,7 @@ the kernel vouches.
 ## Commands
 
 - Build: `v -o vouch.exe cmd/vouch`
-- Test: `v test sat` and `v test frontend`
+- Test: `v test .` (runs every module's tests)
 - Format: `v fmt -w .`
 
 ## Invariants (never break)

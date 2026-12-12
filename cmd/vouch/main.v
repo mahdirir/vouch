@@ -38,13 +38,35 @@ fn solve(args []string) {
 		exit(1)
 	}
 	if is_smt2(args[2]) {
-		solve_smt(text)
+		script := frontend.parse_script(text) or {
+			eprintln('error: ${err}')
+			exit(1)
+		}
+		vars := script.atom_vars()
+		clauses := kernel.encode(script.assertions, vars) or {
+			eprintln('error: ${err}')
+			exit(1)
+		}
+		res := sat.solve(sat.Cnf{
+			num_vars: sat.max_var(clauses)
+			clauses:  clauses
+		})
+		match res.status {
+			.sat {
+				println('sat')
+				println('(model ${smt_model_str(res.model, script, vars)})')
+			}
+			.unsat {
+				println('unsat')
+				eprint(kernel.format_rup_steps(res.proof))
+			}
+			.unknown {
+				println('unknown')
+				exit(2)
+			}
+		}
 		return
 	}
-	solve_cnf(text)
-}
-
-fn solve_cnf(text string) {
 	cnf := sat.parse_dimacs(text) or {
 		eprintln('error: ${err}')
 		exit(1)
@@ -53,38 +75,7 @@ fn solve_cnf(text string) {
 	match res.status {
 		.sat {
 			println('sat')
-			println('(model ${model_str(res.model, cnf.num_vars)})')
-		}
-		.unsat {
-			println('unsat')
-			eprint(kernel.format_rup_steps(res.proof))
-		}
-		.unknown {
-			println('unknown')
-			exit(2)
-		}
-	}
-}
-
-fn solve_smt(text string) {
-	script := frontend.parse_script(text) or {
-		eprintln('error: ${err}')
-		exit(1)
-	}
-	vars := script.atom_vars()
-	clauses := kernel.encode(script.assertions, vars) or {
-		eprintln('error: ${err}')
-		exit(1)
-	}
-	num_vars := sat.max_var(clauses)
-	res := sat.solve(sat.Cnf{
-		num_vars: num_vars
-		clauses:  clauses
-	})
-	match res.status {
-		.sat {
-			println('sat')
-			println('(model ${smt_model_str(res.model, script, vars)})')
+			println('(model ${cnf_model_str(res.model)})')
 		}
 		.unsat {
 			println('unsat')
@@ -139,9 +130,9 @@ fn check(args []string) {
 	println('valid')
 }
 
-fn model_str(model []int, num_vars int) string {
+fn cnf_model_str(model []int) string {
 	mut out := ''
-	for v in 1 .. (num_vars + 1) {
+	for v in 1 .. model.len {
 		if v > 1 {
 			out += ' '
 		}

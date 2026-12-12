@@ -77,7 +77,13 @@ Pinned slices, same machine, same timeout, results committed here each phase.
 
 | Date | Slice | Vouch | Z3 | cvc5 | Notes |
 |---|---|---|---|---|---|
-| - | - | - | - | - | Harness not built yet |
+| 2026-12-12 | php(5,4) / php(6,5) | 4 / 31 ms | n/a | n/a | `v run bench`; both unsat, proofs checked |
+| 2026-12-12 | random-3sat n=100 / 150 / 200 | 0.4 / 6.7 / 174 s | n/a | n/a | 4.26 clauses per var |
+| 2026-12-12 | bv-comm 8 / 16 | 0.45 / 2.9 s | n/a | n/a | kernel-checked unsat |
+| 2026-12-12 | bv-add-zero 16 | 45 ms | n/a | n/a | kernel-checked unsat |
+
+Z3 and cvc5 are not installed on this machine, so the table is a Vouch-only
+baseline for now. Every `unsat` above came with a proof the kernel accepted.
 
 ## Ideas worth stealing
 

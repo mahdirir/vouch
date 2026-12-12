@@ -33,6 +33,19 @@ vouch check formula.cnf proof.txt      # re-check the proof independently
 v test sat                            # run the test suite
 ```
 
+## Library
+
+```v
+import vouch
+
+out := vouch.solve_smt('(declare-const p Bool)
+(assert (and p (not p)))')!
+assert out.status == .unsat
+```
+
+The root module also exposes `solve_cnf`, `check_smt_proof` and
+`check_cnf_proof`.
+
 ## Layout
 
 ```
