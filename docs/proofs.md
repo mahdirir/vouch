@@ -56,6 +56,25 @@ A negative cycle in difference constraints, or a Fourier-Motzkin elimination
 step, is exactly such a combination, which is why the engine can emit these
 lemmas directly.
 
+### Definition steps
+
+Theory lemmas sometimes need terms and atoms the input never mentions. Two
+definitional steps extend the certificate's own world:
+
+```
+e <term index> <function> <arg indexes...> 0
+d <atom id> <left term index> <right term index> 0
+```
+
+`e` appends `function(args)` to the term universe (the index must be exactly
+the next one), and `d` names a fresh atom id as the equality of two universe
+terms. The atom id must not be an existing variable, and both term indexes must
+already exist.
+
+Definitions assert nothing - they only name things - so any model of the
+original formula extends to them. That is what lets the engine reason about
+terms such as `select(a, j)` that the input never wrote down.
+
 ## Worked example
 
 ```

@@ -324,3 +324,75 @@ fn test_array_store_over_store() {
 	]
 	assert (check_array_axiom(eqs2, step) or { false }) == false
 }
+
+fn test_definition_steps() {
+	// atoms: 1 = (x = y), 2 = (u = w); universe: [x, y, u, w]
+	eqs := [
+		TheoryEq{
+			var_id: 1
+			left:   uf_app('x', [])
+			right:  uf_app('y', [])
+		},
+		TheoryEq{
+			var_id: 2
+			left:   uf_app('u', [])
+			right:  uf_app('w', [])
+		},
+	]
+	cnf := [[1], [-1]]
+	steps := [
+		ProofStep(TermStep{
+			id:   4
+			name: 'f'
+			args: [0]
+		}),
+		ProofStep(DefinitionStep{
+			id:    10
+			left:  0
+			right: 1
+		}),
+		ProofStep(CongruenceStep{
+			id:   5
+			lits: [-1, 10]
+		}),
+		ProofStep(RupStep{
+			id:    6
+			lits:  []
+			hints: [1, 2]
+		}),
+	]
+	ok := check_proof_with_eqs(cnf, []TheoryAtom{}, eqs, steps) or { panic('${err}') }
+	assert ok
+	// A lemma that attributes the wrong meaning to the defined atom is rejected.
+	bad := [
+		ProofStep(DefinitionStep{
+			id:    10
+			left:  0
+			right: 1
+		}),
+		ProofStep(CongruenceStep{
+			id:   5
+			lits: [-2, 10]
+		}),
+		ProofStep(RupStep{
+			id:    6
+			lits:  []
+			hints: [1, 2]
+		}),
+	]
+	assert (check_proof_with_eqs(cnf, []TheoryAtom{}, eqs, bad) or { false }) == false
+	// Redefining an atom is rejected.
+	dup := [
+		ProofStep(DefinitionStep{
+			id:    10
+			left:  0
+			right: 1
+		}),
+		ProofStep(DefinitionStep{
+			id:    10
+			left:  0
+			right: 2
+		}),
+	]
+	assert (check_proof_with_eqs(cnf, []TheoryAtom{}, eqs, dup) or { false }) == false
+}

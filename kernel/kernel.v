@@ -1597,8 +1597,8 @@ pub fn check_farkas(atoms []TheoryAtom, step FarkasStep) !bool {
 	return true
 }
 
-// ProofStep is a unit-propagation step or a theory lemma.
-pub type ProofStep = CongruenceStep | FarkasStep | RupStep
+// ProofStep is a unit-propagation step, a theory lemma, or a definition.
+pub type ProofStep = CongruenceStep | DefinitionStep | FarkasStep | RupStep | TermStep
 
 pub fn format_proof(steps []ProofStep) string {
 	mut out := ''
@@ -1607,6 +1607,8 @@ pub fn format_proof(steps []ProofStep) string {
 			RupStep { s.str() }
 			FarkasStep { s.str() }
 			CongruenceStep { s.str() }
+			DefinitionStep { s.str() }
+			TermStep { s.str() }
 		}
 		out += '\n'
 	}
@@ -1657,6 +1659,34 @@ pub fn parse_proof(text string) ![]ProofStep {
 			steps << ProofStep(CongruenceStep{
 				id:   toks[1].int()
 				lits: lits
+			})
+			continue
+		}
+		if toks[0] == 'd' {
+			if toks.len != 5 || toks[4] != '0' {
+				return error('expected "d <atom-id> <left-index> <right-index> 0"')
+			}
+			steps << ProofStep(DefinitionStep{
+				id:    toks[1].int()
+				left:  toks[2].int()
+				right: toks[3].int()
+			})
+			continue
+		}
+		if toks[0] == 'e' {
+			if toks.len < 4 {
+				return error('expected "e <term-index> <function> <arg indexes...> 0"')
+			}
+			mut arg_ids := []int{}
+			mut i := 3
+			for i < toks.len && toks[i] != '0' {
+				arg_ids << toks[i].int()
+				i++
+			}
+			steps << ProofStep(TermStep{
+				id:   toks[1].int()
+				name: toks[2]
+				args: arg_ids
 			})
 			continue
 		}
@@ -1734,13 +1764,20 @@ pub fn check_proof(cnf [][]int, atoms []TheoryAtom, steps []ProofStep) !bool {
 
 // check_proof_with_eqs verifies a mixed certificate: RUP steps are checked
 // against the clause database, Farkas steps against the arithmetic atoms,
-// congruence steps against the equality atoms, and every step adds its clause
-// to the database for later steps.
+// congruence steps against the equality atoms, definitions extend the atom
+// table and term universe, and every lemma adds its clause to the database.
 pub fn check_proof_with_eqs(cnf [][]int, atoms []TheoryAtom, eqs []TheoryEq, steps []ProofStep) !bool {
 	mut clauses := map[int][]int{}
 	for i, c in cnf {
 		clauses[i + 1] = normalize(c)
 	}
+	mut table := eqs.clone()
+	mut roots := []Term{}
+	for q in eqs {
+		roots << q.left
+		roots << q.right
+	}
+	mut universe := term_universe(roots)
 	for step in steps {
 		match step {
 			RupStep {
@@ -1766,8 +1803,43 @@ pub fn check_proof_with_eqs(cnf [][]int, atoms []TheoryAtom, eqs []TheoryEq, ste
 				if step.id in clauses {
 					return error('clause id ${step.id} already exists')
 				}
-				check_congruence(eqs, step)!
+				check_congruence(table, step)!
 				clauses[step.id] = normalize(step.lits)
+			}
+			DefinitionStep {
+				if step.id <= 0 {
+					return error('invalid atom id ${step.id}')
+				}
+				for q in table {
+					if q.var_id == step.id {
+						return error('atom ${step.id} is already defined')
+					}
+				}
+				if var_in_cnf(cnf, step.id) {
+					return error('atom ${step.id} collides with an existing variable')
+				}
+				if step.left < 0 || step.left >= universe.len || step.right < 0
+					|| step.right >= universe.len {
+					return error('definition references a term outside the universe')
+				}
+				table << TheoryEq{
+					var_id: step.id
+					left:   universe[step.left]
+					right:  universe[step.right]
+				}
+			}
+			TermStep {
+				if step.id != universe.len {
+					return error('term steps must append to the universe in order')
+				}
+				mut targs := []Term{}
+				for a in step.args {
+					if a < 0 || a >= universe.len {
+						return error('term step references a term outside the universe')
+					}
+					targs << universe[a]
+				}
+				universe << uf_app(step.name, targs)
 			}
 		}
 	}
@@ -1884,6 +1956,85 @@ pub fn check_array_axiom(eqs []TheoryEq, step ArrayStep) !bool {
 		}
 	}
 	return error('step ${step.id}: not an array axiom instance')
+}
+
+// --- Extending the certificate's world --------------------------------------
+//
+// Theory lemmas sometimes need terms and atoms that the input never mentions
+// (read-over-write with a new index, for example). The certificate may extend
+// its own term universe and atom table:
+//   e <term index> <function> <arg indexes...> 0
+//   d <atom id> <left term index> <right term index> 0
+// Both are definitional: the engine cannot assert anything, only name things.
+// The atom id must be a fresh variable and the terms must already exist.
+
+pub struct TermStep {
+pub:
+	id   int // must equal the current universe length
+	name string
+	args []int
+}
+
+pub fn (s TermStep) str() string {
+	mut args := ''
+	for a in s.args {
+		args += ' ${a}'
+	}
+	return 'e ${s.id} ${s.name}${args} 0'
+}
+
+pub struct DefinitionStep {
+pub:
+	id    int
+	left  int
+	right int
+}
+
+pub fn (s DefinitionStep) str() string {
+	return 'd ${s.id} ${s.left} ${s.right} 0'
+}
+
+// term_key is a full structural key, used to deduplicate the term universe.
+pub fn term_key(t Term) string {
+	mut args := ''
+	for a in t.args {
+		args += ';' + term_key(a)
+	}
+	return '${int(t.kind)}:${t.name}:${t.width}:${t.value}:${t.hi}:${t.lo}${args}'
+}
+
+fn collect_term(t Term, mut out []Term, mut seen map[string]bool) {
+	key := term_key(t)
+	if key in seen {
+		return
+	}
+	seen[key] = true
+	out << t
+	for a in t.args {
+		collect_term(a, mut out, mut seen)
+	}
+}
+
+// term_universe indexes every subterm of `roots` in deterministic pre-order.
+// The engine and the certificate checker build the same list.
+pub fn term_universe(roots []Term) []Term {
+	mut out := []Term{}
+	mut seen := map[string]bool{}
+	for r in roots {
+		collect_term(r, mut out, mut seen)
+	}
+	return out
+}
+
+fn var_in_cnf(cnf [][]int, v int) bool {
+	for c in cnf {
+		for lit in c {
+			if var_of(lit) == v {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // --- Uninterpreted functions -----------------------------------------------
