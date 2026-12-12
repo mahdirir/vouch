@@ -542,9 +542,11 @@ pub fn is_int(t Term) bool {
 
 struct Encoder {
 mut:
-	next_var int
-	clauses  [][]int
-	true_lit int
+	next_var    int
+	clauses     [][]int
+	true_lit    int
+	cache       map[string]int   // term key -> boolean literal (hash-consing)
+	blast_cache map[string][]int // term key -> bit literals (hash-consing)
 }
 
 fn (mut e Encoder) fresh() int {
@@ -563,7 +565,19 @@ fn (mut e Encoder) true_bit() int {
 	return e.true_lit
 }
 
+// enc returns a literal equivalent to `t`, reusing the literal of an already
+// encoded equal term (hash-consing).
 fn (mut e Encoder) enc(t Term, atom_vars map[string]int) !int {
+	key := term_key(t)
+	if key in e.cache {
+		return e.cache[key]
+	}
+	v := e.enc_uncached(t, atom_vars)!
+	e.cache[key] = v
+	return v
+}
+
+fn (mut e Encoder) enc_uncached(t Term, atom_vars map[string]int) !int {
 	match t.kind {
 		.atom {
 			key := bool_atom_key(t.name)
@@ -722,9 +736,11 @@ pub fn encode(assertions []Term, atom_vars map[string]int) ![][]int {
 		}
 	}
 	mut e := Encoder{
-		next_var: next
-		clauses:  [][]int{}
-		true_lit: 0
+		next_var:    next
+		clauses:     [][]int{}
+		true_lit:    0
+		cache:       map[string]int{}
+		blast_cache: map[string][]int{}
 	}
 	for a in assertions {
 		root := e.enc(a, atom_vars)!
@@ -971,7 +987,19 @@ fn (mut e Encoder) ult_bits(a []int, b []int) int {
 	return -carry
 }
 
+// blast returns bit literals for `t`, reusing the circuit of an already
+// blasted equal term (hash-consing).
 fn (mut e Encoder) blast(t Term, atom_vars map[string]int) ![]int {
+	key := term_key(t)
+	if key in e.blast_cache {
+		return e.blast_cache[key].clone()
+	}
+	v := e.blast_uncached(t, atom_vars)!
+	e.blast_cache[key] = v.clone()
+	return v
+}
+
+fn (mut e Encoder) blast_uncached(t Term, atom_vars map[string]int) ![]int {
 	match t.kind {
 		.bv_var {
 			if t.width <= 0 {

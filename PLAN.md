@@ -91,10 +91,10 @@ Pinned slices, same machine, same timeout, results committed here each phase.
 
 | Date | Slice | Vouch | Z3 | cvc5 | Notes |
 |---|---|---|---|---|---|
-| 2026-12-12 | php(5,4) / php(6,5) | 2 / 24 ms | n/a | n/a | `v run bench`; both unsat, proofs checked |
-| 2026-12-12 | random-3sat n=100 / 150 / 200 | 0.08 / 1.7 / 96 s | n/a | n/a | 4.26 clauses per var |
-| 2026-12-12 | bv-comm 8 / 16 | 79 / 230 ms | n/a | n/a | kernel-checked unsat |
-| 2026-12-12 | bv-add-zero 16 | 6 ms | n/a | n/a | kernel-checked unsat |
+| 2026-12-12 | php(5,4) / php(6,5) | 2 / 20 ms | n/a | n/a | `v run bench`; both unsat, proofs checked |
+| 2026-12-12 | random-3sat n=100 / 150 / 200 | 0.07 / 1.5 / 81 s | n/a | n/a | 4.26 clauses per var |
+| 2026-12-12 | bv-comm 8 / 16 | 69 / 218 ms | n/a | n/a | kernel-checked unsat |
+| 2026-12-12 | bv-add-zero 16 | 4 ms | n/a | n/a | kernel-checked unsat |
 
 Z3 and cvc5 are not installed on this machine, so the table is a Vouch-only
 baseline for now. Every `unsat` above came with a proof the kernel accepted.

@@ -56,6 +56,40 @@ A negative cycle in difference constraints, or a Fourier-Motzkin elimination
 step, is exactly such a combination, which is why the engine can emit these
 lemmas directly.
 
+### Theory lemma steps
+
+Three step kinds carry a theory lemma; their clause is the disjunction of the
+listed literals, each of which names an atom.
+
+```
+g <id> <lits...> 0
+```
+
+A congruence lemma. Assuming every literal false, the equality atoms named by
+negative literals are merged, congruence closure runs over the terms, and some
+disequality named by a positive literal must end up between congruent terms.
+
+```
+r <id> <lits...> 0
+```
+
+An array axiom instance: read-over-write (same or different index) or
+store-over-store. Extra literals are allowed, since they only weaken it.
+
+```
+s <id> <lits...> 0
+```
+
+An equality-sharing lemma between an equality atom `A` for `(l = r)` and the
+arithmetic atoms for `l - r`:
+
+- `(not A or B)` where `B` is the atom for `±(l - r) <= 0`,
+- `(not B1 or not B2 or A)` where `B1` and `B2` are the two opposite
+  differences.
+
+This is what keeps the integer view of a term and the uninterpreted view of it
+consistent.
+
 ### Definition steps
 
 Theory lemmas sometimes need terms and atoms the input never mentions. Two
