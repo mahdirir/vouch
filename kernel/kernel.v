@@ -71,6 +71,8 @@ pub enum TermKind {
 	bv_repeat
 	bv_rotl
 	bv_rotr
+	bv_udiv
+	bv_urem
 }
 
 pub struct Term {
@@ -391,6 +393,24 @@ pub fn bv_rotate_right(a Term, n int) Term {
 		args:  [a]
 		width: a.width
 		value: n
+	}
+}
+
+pub fn bv_udiv(a Term, b Term) Term {
+	return Term{
+		kind:  .bv_udiv
+		name:  ''
+		args:  [a, b]
+		width: a.width
+	}
+}
+
+pub fn bv_urem(a Term, b Term) Term {
+	return Term{
+		kind:  .bv_urem
+		name:  ''
+		args:  [a, b]
+		width: a.width
 	}
 }
 
@@ -749,6 +769,45 @@ fn (mut e Encoder) slt_bits(a []int, b []int) int {
 	return e.ult_bits(ca, cb)
 }
 
+fn invert_bits(a []int) []int {
+	mut out := []int{cap: a.len}
+	for x in a {
+		out << -x
+	}
+	return out
+}
+
+// udiv_bits is restoring division over bit lists (LSB first). Division by zero
+// follows SMT-LIB: the quotient is all ones and the remainder is the dividend.
+fn (mut e Encoder) udiv_bits(a []int, b []int) ([]int, []int) {
+	n := a.len
+	false_lit := -e.true_bit()
+	mut rem := []int{len: n + 1}
+	for i in 0 .. n + 1 {
+		rem[i] = false_lit
+	}
+	mut quot := []int{len: n}
+	for k in 0 .. n {
+		i := n - 1 - k
+		mut shifted := []int{len: n + 1}
+		shifted[0] = a[i]
+		for j in 1 .. n + 1 {
+			shifted[j] = rem[j - 1]
+		}
+		mut ext_b := b.clone()
+		ext_b << false_lit
+		ge := -e.ult_bits(shifted, ext_b)
+		diff, _ := e.add_bits(shifted, invert_bits(ext_b), e.true_bit())
+		mut next := []int{len: n + 1}
+		for j in 0 .. n + 1 {
+			next[j] = e.mux(ge, diff[j], shifted[j])
+		}
+		rem = next.clone()
+		quot[i] = ge
+	}
+	return quot, rem[..n]
+}
+
 fn (mut e Encoder) neg_bits(a []int) []int {
 	mut out := []int{cap: a.len}
 	mut carry := e.true_bit()
@@ -927,6 +986,15 @@ fn (mut e Encoder) blast(t Term, atom_vars map[string]int) ![]int {
 				out << a[idx]
 			}
 			return out
+		}
+		.bv_udiv, .bv_urem {
+			a := e.blast(t.args[0], atom_vars)!
+			b := e.blast(t.args[1], atom_vars)!
+			if a.len != b.len {
+				return error('bit-vector width mismatch in division')
+			}
+			q, r := e.udiv_bits(a, b)
+			return if t.kind == .bv_udiv { q } else { r }
 		}
 		.bv_concat {
 			hi := e.blast(t.args[0], atom_vars)!

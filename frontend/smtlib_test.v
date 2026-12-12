@@ -172,6 +172,27 @@ fn test_bv_indexed_ops() {
 	assert solve_and_check('(assert (not (= ((_ rotate_left 1) #b1001) #b0011)))').status == .unsat
 }
 
+fn test_bv_udiv_urem() {
+	assert solve_and_check('(assert (= (bvudiv #b0110 #b0010) #b0011))').status == .sat
+	assert solve_and_check('(assert (not (= (bvudiv #b0110 #b0010) #b0011)))').status == .unsat
+	assert solve_and_check('(assert (= (bvurem #b0111 #b0010) #b0001))').status == .sat
+	assert solve_and_check('(assert (not (= (bvurem #b0111 #b0010) #b0001)))').status == .unsat
+	// SMT-LIB division by zero: quotient all ones, remainder the dividend.
+	assert solve_and_check('(assert (= (bvudiv #b0101 #b0000) #b1111))').status == .sat
+	assert solve_and_check('(assert (= (bvurem #b0101 #b0000) #b0101))').status == .sat
+}
+
+fn test_bv_udiv_symbolic() {
+	// x / x is all ones at x = 0 (division-by-zero rule) and one otherwise;
+	// x % x is zero.
+	assert solve_and_check('(declare-const x (_ BitVec 3))
+(assert (not (= (bvudiv x x) (ite (= x #b000) #b111 #b001))))
+').status == .unsat
+	assert solve_and_check('(declare-const x (_ BitVec 3))
+(assert (not (= (bvurem x x) #b000)))
+').status == .unsat
+}
+
 fn test_parse_let_and_define_fun() {
 	script := parse_script('(declare-const p Bool)
 (define-fun both ((a Bool) (b Bool)) Bool (and a b))
