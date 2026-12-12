@@ -53,6 +53,13 @@ pub enum TermKind {
 	bv_ult
 	bv_ule
 	bv_ite
+	int_const
+	int_var
+	int_add
+	int_mul
+	int_neg
+	int_le
+	int_lt
 }
 
 pub struct Term {
@@ -278,7 +285,7 @@ pub fn bv_ite(c Term, a Term, b Term) Term {
 pub fn is_bool(t Term) bool {
 	match t.kind {
 		.atom, .const_true, .const_false, .neg, .conj, .disj, .implies, .iff, .ite, .bv_eq,
-		.bv_ult, .bv_ule {
+		.bv_ult, .bv_ule, .int_le, .int_lt {
 			return true
 		}
 		else {
@@ -422,6 +429,13 @@ fn (mut e Encoder) enc(t Term, atom_vars map[string]int) !int {
 				return error('bit-vector width mismatch in bvule')
 			}
 			return -e.ult_bits(b, a)
+		}
+		.int_le, .int_lt {
+			key := arith_atom_key(t)!
+			if key !in atom_vars {
+				return error('atom `${key}` is not declared')
+			}
+			return atom_vars[key]
 		}
 		else {
 			return error('expected a boolean term, got a bit-vector term')
@@ -774,67 +788,483 @@ pub fn parse_rup_proof(text string) ![]RupStep {
 // check_rup verifies a sequence of RUP steps against `cnf`. Each step is
 // checked against the input clauses plus the steps accepted before it.
 pub fn check_rup(cnf [][]int, steps []RupStep) !bool {
+	mut converted := []ProofStep{cap: steps.len}
+	for s in steps {
+		converted << ProofStep(s)
+	}
+	return check_proof(cnf, []TheoryAtom{}, converted)
+}
+
+// --- Arithmetic ------------------------------------------------------------
+//
+// Linear integer terms. Every arithmetic atom is normalized to
+// `sum(c_i * x_i) + k <= 0`, so the engine and the certificate checker agree
+// on one canonical form.
+
+pub struct LinearExpr {
+pub mut:
+	coeffs   map[string]int
+	constant int
+}
+
+fn lin_add(mut e LinearExpr, f LinearExpr) {
+	e.constant += f.constant
+	for name, c in f.coeffs {
+		e.coeffs[name] += c
+	}
+}
+
+fn lin_neg(f LinearExpr) LinearExpr {
+	mut out := LinearExpr{
+		coeffs:   map[string]int{}
+		constant: -f.constant
+	}
+	for name, c in f.coeffs {
+		out.coeffs[name] = -c
+	}
+	return out
+}
+
+// normalize_linear drops zero coefficients so equal expressions share a form.
+fn normalize_linear(e LinearExpr) LinearExpr {
+	mut out := LinearExpr{
+		coeffs:   map[string]int{}
+		constant: e.constant
+	}
+	for name, c in e.coeffs {
+		if c != 0 {
+			out.coeffs[name] = c
+		}
+	}
+	return out
+}
+
+pub fn int_const(value int) Term {
+	return Term{
+		kind:  .int_const
+		name:  ''
+		args:  []Term{}
+		value: value
+	}
+}
+
+pub fn int_var(name string) Term {
+	return Term{
+		kind: .int_var
+		name: name
+		args: []Term{}
+	}
+}
+
+pub fn int_add(args []Term) Term {
+	return Term{
+		kind: .int_add
+		name: ''
+		args: args
+	}
+}
+
+pub fn int_mul(args []Term) Term {
+	return Term{
+		kind: .int_mul
+		name: ''
+		args: args
+	}
+}
+
+pub fn int_neg(a Term) Term {
+	return Term{
+		kind: .int_neg
+		name: ''
+		args: [a]
+	}
+}
+
+pub fn int_le(a Term, b Term) Term {
+	return Term{
+		kind: .int_le
+		name: ''
+		args: [a, b]
+	}
+}
+
+pub fn int_lt(a Term, b Term) Term {
+	return Term{
+		kind: .int_lt
+		name: ''
+		args: [a, b]
+	}
+}
+
+pub fn linearize(t Term) !LinearExpr {
+	match t.kind {
+		.int_const {
+			return LinearExpr{
+				coeffs:   map[string]int{}
+				constant: t.value
+			}
+		}
+		.int_var {
+			mut m := map[string]int{}
+			m[t.name] = 1
+			return LinearExpr{
+				coeffs:   m
+				constant: 0
+			}
+		}
+		.int_add {
+			mut e := LinearExpr{
+				coeffs:   map[string]int{}
+				constant: 0
+			}
+			for a in t.args {
+				lin_add(mut e, linearize(a)!)
+			}
+			return e
+		}
+		.int_neg {
+			return lin_neg(linearize(t.args[0])!)
+		}
+		.int_mul {
+			mut scale := 1
+			mut other := LinearExpr{
+				coeffs:   map[string]int{}
+				constant: 0
+			}
+			mut have := false
+			for a in t.args {
+				if a.kind == .int_const {
+					scale *= a.value
+					continue
+				}
+				if have {
+					return error('nonlinear multiplication is not supported')
+				}
+				other = linearize(a)!
+				have = true
+			}
+			if !have {
+				return LinearExpr{
+					coeffs:   map[string]int{}
+					constant: scale
+				}
+			}
+			mut out := LinearExpr{
+				coeffs:   map[string]int{}
+				constant: other.constant * scale
+			}
+			for name, c in other.coeffs {
+				out.coeffs[name] = c * scale
+			}
+			return out
+		}
+		else {
+			return error('expected a linear integer term')
+		}
+	}
+}
+
+// atom_ineq returns `e <= 0` for an arithmetic atom. For integers,
+// `a < b` is `a - b + 1 <= 0`.
+pub fn atom_ineq(t Term) !LinearExpr {
+	mut e := LinearExpr{
+		coeffs:   map[string]int{}
+		constant: 0
+	}
+	match t.kind {
+		.int_le {
+			lin_add(mut e, linearize(t.args[0])!)
+			lin_add(mut e, lin_neg(linearize(t.args[1])!))
+			return normalize_linear(e)
+		}
+		.int_lt {
+			lin_add(mut e, linearize(t.args[0])!)
+			lin_add(mut e, lin_neg(linearize(t.args[1])!))
+			e.constant += 1
+			return normalize_linear(e)
+		}
+		else {
+			return error('expected an arithmetic atom')
+		}
+	}
+}
+
+pub fn bool_atom_key(name string) string {
+	return 'b;${name}'
+}
+
+// arith_atom_key is the canonical name of an arithmetic atom, shared by the
+// frontend (to declare variables) and the kernel (to look them up).
+pub fn arith_atom_key(t Term) !string {
+	e := atom_ineq(t)!
+	mut names := e.coeffs.keys()
+	names.sort()
+	mut out := 'a;'
+	for n in names {
+		out += '${e.coeffs[n]};${n};'
+	}
+	out += '${e.constant}'
+	return out
+}
+
+// TheoryAtom is an arithmetic atom as the engine sees it:
+// `sum(coeffs[x] * x) + constant <= 0` is true when literal `var_id` is true.
+pub struct TheoryAtom {
+pub:
+	var_id   int
+	coeffs   map[string]int
+	constant int
+}
+
+struct AtomCollector {
+mut:
+	atoms []TheoryAtom
+	seen  map[int]bool
+}
+
+fn (mut c AtomCollector) collect(t Term, atom_vars map[string]int) ! {
+	if t.kind == .int_le || t.kind == .int_lt {
+		key := arith_atom_key(t)!
+		if key !in atom_vars {
+			return error('arithmetic atom `${key}` is not declared')
+		}
+		id := atom_vars[key]
+		if id !in c.seen {
+			c.seen[id] = true
+			e := atom_ineq(t)!
+			c.atoms << TheoryAtom{
+				var_id:   id
+				coeffs:   e.coeffs
+				constant: e.constant
+			}
+		}
+		return
+	}
+	for a in t.args {
+		c.collect(a, atom_vars)!
+	}
+}
+
+pub fn theory_atoms(assertions []Term, atom_vars map[string]int) ![]TheoryAtom {
+	mut c := AtomCollector{
+		seen: map[int]bool{}
+	}
+	for a in assertions {
+		c.collect(a, atom_vars)!
+	}
+	return c.atoms
+}
+
+// FarkasStep is a theory lemma: the clause `lits` is valid because assuming
+// all of its literals false turns the atoms' inequalities into a nonnegative
+// combination that collapses to `0 <= negative`.
+pub struct FarkasStep {
+pub:
+	id     int
+	lits   []int
+	coeffs []int
+}
+
+pub fn (s FarkasStep) str() string {
+	mut pairs := ''
+	for i, lit in s.lits {
+		if i > 0 {
+			pairs += ' '
+		}
+		pairs += '${s.coeffs[i]}:${lit}'
+	}
+	return 't ${s.id} ${pairs} 0'
+}
+
+pub fn check_farkas(atoms []TheoryAtom, step FarkasStep) !bool {
+	if step.lits.len != step.coeffs.len {
+		return error('step ${step.id}: literals and coefficients differ in length')
+	}
+	mut table := map[int]TheoryAtom{}
+	for a in atoms {
+		table[a.var_id] = a
+	}
+	mut total := map[string]int{}
+	mut constant := 0
+	mut used := map[int]bool{}
+	for i, lit in step.lits {
+		coef := step.coeffs[i]
+		if coef <= 0 {
+			return error('step ${step.id}: coefficients must be positive')
+		}
+		v := var_of(lit)
+		if v in used {
+			return error('step ${step.id}: atom ${v} appears twice')
+		}
+		used[v] = true
+		if v !in table {
+			return error('step ${step.id}: ${lit} is not an arithmetic atom')
+		}
+		entry := table[v]
+		if lit > 0 {
+			// atom false: 0 < e, that is 1 - e <= 0
+			for name, c in entry.coeffs {
+				total[name] += -c * coef
+			}
+			constant += (1 - entry.constant) * coef
+		} else {
+			// atom true: e <= 0
+			for name, c in entry.coeffs {
+				total[name] += c * coef
+			}
+			constant += entry.constant * coef
+		}
+	}
+	for name, c in total {
+		if c != 0 {
+			return error('step ${step.id}: variable `${name}` does not cancel')
+		}
+	}
+	if constant <= 0 {
+		return error('step ${step.id}: combination is not contradictory')
+	}
+	return true
+}
+
+// ProofStep is either a unit-propagation step or a theory lemma.
+pub type ProofStep = FarkasStep | RupStep
+
+pub fn format_proof(steps []ProofStep) string {
+	mut out := ''
+	for s in steps {
+		out += match s {
+			RupStep { s.str() }
+			FarkasStep { s.str() }
+		}
+		out += '\n'
+	}
+	return out
+}
+
+pub fn parse_proof(text string) ![]ProofStep {
+	mut steps := []ProofStep{}
+	for _, raw in text.split_into_lines() {
+		line := raw.trim_space()
+		if line == '' || line.starts_with('#') || line == 'c' || line.starts_with('c ') {
+			continue
+		}
+		toks := line.split(' ').filter(it != '')
+		if toks[0] == 't' {
+			if toks.len < 3 {
+				return error('expected "t <id> <coef>:<lit> ... 0"')
+			}
+			mut lits := []int{}
+			mut coeffs := []int{}
+			mut i := 2
+			for i < toks.len && toks[i] != '0' {
+				parts := toks[i].split(':')
+				if parts.len != 2 {
+					return error('expected <coef>:<lit>, got `${toks[i]}`')
+				}
+				coeffs << parts[0].int()
+				lits << parts[1].int()
+				i++
+			}
+			steps << ProofStep(FarkasStep{
+				id:     toks[1].int()
+				lits:   lits
+				coeffs: coeffs
+			})
+			continue
+		}
+		rup := parse_rup_proof(line)!
+		if rup.len != 1 {
+			return error('expected one RUP step per line')
+		}
+		steps << ProofStep(rup[0])
+	}
+	return steps
+}
+
+fn check_rup_step(mut clauses map[int][]int, step RupStep) !bool {
+	if step.id <= 0 {
+		return error('invalid clause id ${step.id}')
+	}
+	if step.id in clauses {
+		return error('clause id ${step.id} already exists')
+	}
+	mut assign := map[int]int{} // variable -> 1 (true) or -1 (false)
+	mut inconsistent := false
+	for lit in step.lits {
+		v := var_of(lit)
+		want := if lit > 0 { -1 } else { 1 }
+		if v in assign && assign[v] != want {
+			inconsistent = true
+			break
+		}
+		assign[v] = want
+	}
+	mut conflict := false
+	if !inconsistent {
+		for h in step.hints {
+			if h !in clauses {
+				return error('step ${step.id}: unknown hint ${h}')
+			}
+			c := clauses[h]
+			mut unassigned := 0
+			mut unit := 0
+			mut satisfied := false
+			for lit in c {
+				val := assign[var_of(lit)] or { 0 }
+				if val == 0 {
+					unassigned++
+					unit = lit
+				} else if (lit > 0 && val == 1) || (lit < 0 && val == -1) {
+					satisfied = true
+					break
+				}
+			}
+			if satisfied {
+				return error('step ${step.id}: hint ${h} is satisfied, expected unit or conflict')
+			}
+			if unassigned == 0 {
+				conflict = true
+				break
+			}
+			if unassigned > 1 {
+				return error('step ${step.id}: hint ${h} is not unit')
+			}
+			assign[var_of(unit)] = if unit > 0 { 1 } else { -1 }
+		}
+	}
+	if !conflict && !inconsistent {
+		return error('step ${step.id}: hints do not lead to a conflict')
+	}
+	clauses[step.id] = normalize(step.lits)
+	return conflict || inconsistent
+}
+
+// check_proof verifies a mixed certificate: RUP steps are checked against the
+// clause database, Farkas steps against the arithmetic atoms, and both add
+// their clause to the database for later steps.
+pub fn check_proof(cnf [][]int, atoms []TheoryAtom, steps []ProofStep) !bool {
 	mut clauses := map[int][]int{}
 	for i, c in cnf {
 		clauses[i + 1] = normalize(c)
 	}
 	for step in steps {
-		if step.id <= 0 {
-			return error('invalid clause id ${step.id}')
-		}
-		if step.id in clauses {
-			return error('clause id ${step.id} already exists')
-		}
-		mut assign := map[int]int{} // variable -> 1 (true) or -1 (false)
-		mut inconsistent := false
-		for lit in step.lits {
-			v := var_of(lit)
-			want := if lit > 0 { -1 } else { 1 }
-			if v in assign && assign[v] != want {
-				inconsistent = true
-				break
+		match step {
+			RupStep {
+				check_rup_step(mut clauses, step)!
+				if step.lits.len == 0 {
+					return true
+				}
 			}
-			assign[v] = want
-		}
-		mut conflict := false
-		if !inconsistent {
-			for h in step.hints {
-				if h !in clauses {
-					return error('step ${step.id}: unknown hint ${h}')
+			FarkasStep {
+				if step.id <= 0 {
+					return error('invalid clause id ${step.id}')
 				}
-				c := clauses[h]
-				mut unassigned := 0
-				mut unit := 0
-				mut satisfied := false
-				for lit in c {
-					val := assign[var_of(lit)] or { 0 }
-					if val == 0 {
-						unassigned++
-						unit = lit
-					} else if (lit > 0 && val == 1) || (lit < 0 && val == -1) {
-						satisfied = true
-						break
-					}
+				if step.id in clauses {
+					return error('clause id ${step.id} already exists')
 				}
-				if satisfied {
-					return error('step ${step.id}: hint ${h} is satisfied, expected unit or conflict')
-				}
-				if unassigned == 0 {
-					conflict = true
-					break
-				}
-				if unassigned > 1 {
-					return error('step ${step.id}: hint ${h} is not unit')
-				}
-				assign[var_of(unit)] = if unit > 0 { 1 } else { -1 }
+				check_farkas(atoms, step)!
+				clauses[step.id] = normalize(step.lits)
 			}
-		}
-		if !conflict && !inconsistent {
-			return error('step ${step.id}: hints do not lead to a conflict')
-		}
-		clauses[step.id] = normalize(step.lits)
-		if step.lits.len == 0 {
-			return true
 		}
 	}
 	return error('proof does not derive the empty clause')
