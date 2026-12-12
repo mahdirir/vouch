@@ -85,6 +85,18 @@ fn tokenize(text string) ![]string {
 			i = j + 1
 			continue
 		}
+		if ch == '|' {
+			mut j := i + 1
+			for j < text.len && text[j..j + 1] != '|' {
+				j++
+			}
+			if j >= text.len {
+				return error('unterminated quoted symbol')
+			}
+			tokens << text[i + 1..j]
+			i = j + 1
+			continue
+		}
 		mut j := i
 		for j < text.len {
 			d := text[j..j + 1]

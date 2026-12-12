@@ -193,3 +193,39 @@ fn test_solve_with_let_is_unsat() {
 ')
 	assert res.status == .unsat
 }
+
+fn test_nary_equality() {
+	script := parse_script('(declare-const p Bool)
+(declare-const q Bool)
+(declare-const r Bool)
+(assert (= p q r))
+') or {
+		panic('${err}')
+	}
+	assert script.assertions.len == 1
+	assert script.assertions[0].kind == .conj
+	assert script.assertions[0].args.len == 2
+}
+
+fn test_annotations_are_ignored() {
+	script := parse_script('(declare-const p Bool)
+(assert (! p :named a1))
+(check-sat)
+(get-model)
+') or {
+		panic('${err}')
+	}
+	assert script.assertions.len == 1
+	assert script.assertions[0].kind == .atom
+}
+
+fn test_quoted_symbols() {
+	script := parse_script('(declare-const |p q| Bool)
+(assert |p q|)
+') or {
+		panic('${err}')
+	}
+	assert script.decls.len == 1
+	assert script.decls[0].name == 'p q'
+	assert script.assertions[0].name == 'p q'
+}

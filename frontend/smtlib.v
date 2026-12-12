@@ -218,7 +218,8 @@ pub fn parse_script(text string) !Script {
 				}
 				assertions << term_of(args[0], ctx)!
 			}
-			'set-logic', 'set-option', 'set-info', 'check-sat', 'exit' {
+			'set-logic', 'set-option', 'set-info', 'check-sat', 'exit', 'get-model',
+			'get-value', 'get-unsat-core', 'get-proof', 'get-info', 'get-option', 'echo' {
 				// accepted, no effect
 			}
 			else {
@@ -380,6 +381,13 @@ fn term_of(s Sexp, ctx TermCtx) !kernel.Term {
 		}
 		return term_of(s.items[2], body_ctx)!
 	}
+	if op == '!' {
+		// (! term :named x ...) - annotations carry no semantics for us
+		if s.items.len < 2 {
+			return error('! expects a term')
+		}
+		return term_of(s.items[1], ctx)!
+	}
 	mut args := []kernel.Term{}
 	for a in s.items[1..] {
 		args << term_of(a, ctx)!
@@ -438,10 +446,17 @@ fn term_of(s Sexp, ctx TermCtx) !kernel.Term {
 			return acc
 		}
 		'=' {
-			if args.len != 2 {
-				return error('= expects 2 arguments')
+			if args.len < 2 {
+				return error('= expects at least 2 arguments')
 			}
-			return eq_term(args[0], args[1])
+			mut parts := []kernel.Term{}
+			for i in 0 .. args.len - 1 {
+				parts << eq_term(args[i], args[i + 1])
+			}
+			if parts.len == 1 {
+				return parts[0]
+			}
+			return kernel.conj(parts)
 		}
 		'distinct' {
 			if args.len < 2 {
