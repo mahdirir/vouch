@@ -141,10 +141,33 @@ fn same_term(a kernel.Term, b kernel.Term) bool {
 	return kernel.term_key(a) == kernel.term_key(b)
 }
 
+// sharing_ready reports whether both difference atoms exist for `l = r`, so
+// the equality atom can be linked to arithmetic in both directions.
+fn sharing_ready(atoms []kernel.TheoryAtom, l kernel.Term, r kernel.Term) bool {
+	diff := eq_difference(kernel.TheoryEq{
+		var_id: 0
+		left:   l
+		right:  r
+	}) or {
+		return false
+	}
+	mut has_diff := false
+	mut has_neg := false
+	for x in atoms {
+		if linear_matches(x, diff) {
+			has_diff = true
+		}
+		if linear_matches(x, neg_linear(diff)) {
+			has_neg = true
+		}
+	}
+	return has_diff && has_neg
+}
+
 // instantiate_arrays adds the array axiom instances that can be built from the
 // current term universe, creating missing terms and atoms as needed. It
 // returns true if it added anything.
-fn instantiate_arrays(mut a ArrayState) !bool {
+fn instantiate_arrays(mut a ArrayState, atoms []kernel.TheoryAtom) !bool {
 	before := a.steps.len
 	terms := a.universe.clone()
 	for t in terms {
@@ -158,9 +181,9 @@ fn instantiate_arrays(mut a ArrayState) !bool {
 				atom := a.ensure_atom(t, val)!
 				a.add_lemma([atom])
 			} else {
-				if kernel.is_int(i) || kernel.is_int(k) {
-					// The index equality atom is not shared with the arithmetic
-					// theory yet (Nelson-Oppen), so do not guess.
+				if (kernel.is_int(i) || kernel.is_int(k)) && !sharing_ready(atoms, i, k) {
+					// Without both difference atoms the index equality cannot be
+					// linked to arithmetic, so do not guess.
 					a.gave_up = true
 					continue
 				}
@@ -186,4 +209,108 @@ fn instantiate_arrays(mut a ArrayState) !bool {
 // every needed instance was built, with nothing dropped by the caps.
 fn complete_arrays(a ArrayState) bool {
 	return !a.gave_up
+}
+
+fn eq_difference(q kernel.TheoryEq) ?kernel.LinearExpr {
+	l := kernel.linearize(q.left) or { return none }
+	r := kernel.linearize(q.right) or { return none }
+	mut coeffs := map[string]int{}
+	for k, v in l.coeffs {
+		coeffs[k] += v
+	}
+	for k, v in r.coeffs {
+		coeffs[k] -= v
+	}
+	mut clean := map[string]int{}
+	for k, v in coeffs {
+		if v != 0 {
+			clean[k] = v
+		}
+	}
+	return kernel.LinearExpr{
+		coeffs:   clean
+		constant: l.constant - r.constant
+	}
+}
+
+fn linear_matches(x kernel.TheoryAtom, d kernel.LinearExpr) bool {
+	mut m := map[string]int{}
+	for k, v in x.coeffs {
+		if v != 0 {
+			m[k] = v
+		}
+	}
+	if x.constant != d.constant || m.len != d.coeffs.len {
+		return false
+	}
+	for k, v in d.coeffs {
+		if (m[k] or { 0 }) != v {
+			return false
+		}
+	}
+	return true
+}
+
+fn neg_linear(d kernel.LinearExpr) kernel.LinearExpr {
+	mut m := map[string]int{}
+	for k, v in d.coeffs {
+		m[k] = -v
+	}
+	return kernel.LinearExpr{
+		coeffs:   m
+		constant: -d.constant
+	}
+}
+
+fn (mut a ArrayState) add_sharing(lits []int) {
+	mut sorted := lits.clone()
+	sorted.sort()
+	mut key := 's'
+	for lit in sorted {
+		key += ',${lit}'
+	}
+	if key in a.lemmas {
+		return
+	}
+	if a.lemmas.len > 5000 {
+		a.gave_up = true
+		return
+	}
+	a.lemmas[key] = true
+	id := a.clauses.len + 1
+	a.clauses << lits.clone()
+	a.steps << kernel.ProofStep(kernel.SharingStep{
+		id:   id
+		lits: lits
+	})
+}
+
+// instantiate_sharing adds Nelson-Oppen lemmas that link equality atoms with
+// the arithmetic atoms of their difference. It returns true if it added any.
+fn instantiate_sharing(mut a ArrayState, atoms []kernel.TheoryAtom) bool {
+	before := a.steps.len
+	for q in a.table.clone() {
+		diff := eq_difference(q) or { continue }
+		mut same := []int{}
+		mut opposite := []int{}
+		for x in atoms {
+			if linear_matches(x, diff) {
+				same << x.var_id
+			} else if linear_matches(x, neg_linear(diff)) {
+				opposite << x.var_id
+			}
+		}
+		for b in same {
+			a.add_sharing([-q.var_id, b])
+		}
+		for b in opposite {
+			a.add_sharing([-q.var_id, b])
+		}
+		for b1 in same {
+			for b2 in opposite {
+				a.add_sharing([-b1, -b2, q.var_id])
+			}
+		}
+	}
+	return a.steps.len > before
 }

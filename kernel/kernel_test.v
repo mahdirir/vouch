@@ -396,3 +396,94 @@ fn test_definition_steps() {
 	]
 	assert (check_proof_with_eqs(cnf, []TheoryAtom{}, eqs, dup) or { false }) == false
 }
+
+fn test_sharing_lemmas() {
+	// atom 1: (x = y), atom 2: (x - y <= 0), atom 3: (y - x <= 0)
+	eqs := [
+		TheoryEq{
+			var_id: 1
+			left:   int_var('x')
+			right:  int_var('y')
+		},
+	]
+	atoms := [
+		TheoryAtom{
+			var_id:   2
+			coeffs:   {
+				'x': 1
+				'y': -1
+			}
+			constant: 0
+		},
+		TheoryAtom{
+			var_id:   3
+			coeffs:   {
+				'x': -1
+				'y': 1
+			}
+			constant: 0
+		},
+	]
+	// (not 1 or 2)
+	ok := check_sharing(eqs, atoms, SharingStep{
+		id:   4
+		lits: [-1, 2]
+	}) or {
+		panic('${err}')
+	}
+	assert ok
+	// (not 1 or 3): 3 is the negated difference, also implied by x = y
+	ok2 := check_sharing(eqs, atoms, SharingStep{
+		id:   4
+		lits: [-1, 3]
+	}) or {
+		panic('${err}')
+	}
+	assert ok2
+	// (not 2 or not 3 or 1): antisymmetry
+	ok3 := check_sharing(eqs, atoms, SharingStep{
+		id:   4
+		lits: [-2, -3, 1]
+	}) or {
+		panic('${err}')
+	}
+	assert ok3
+	// (not 2 or 1) is not valid: antisymmetry needs both directions
+	assert (check_sharing(eqs, atoms, SharingStep{
+		id:   4
+		lits: [-2, 1]
+	}) or { false }) == false
+}
+
+fn test_proof_with_sharing_step() {
+	cnf := [[1], [-2]]
+	eqs := [
+		TheoryEq{
+			var_id: 1
+			left:   int_var('x')
+			right:  int_var('y')
+		},
+	]
+	atoms := [
+		TheoryAtom{
+			var_id:   2
+			coeffs:   {
+				'x': 1
+				'y': -1
+			}
+			constant: 0
+		},
+	]
+	sharing := SharingStep{
+		id:   3
+		lits: [-1, 2]
+	}
+	empty := RupStep{
+		id:    4
+		lits:  []
+		hints: [1, 2, 3]
+	}
+	steps := [ProofStep(sharing), ProofStep(empty)]
+	ok := check_proof_with_eqs(cnf, atoms, eqs, steps) or { panic('${err}') }
+	assert ok
+}

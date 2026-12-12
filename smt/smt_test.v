@@ -147,8 +147,14 @@ fn test_arrays_read_over_write() {
 (declare-const v Int)
 (assert (not (= (select (store a i v) i) v)))
 ')
-	// The index sort is uninterpreted: with Int indices the (i = j) atom would
-	// not be shared with the arithmetic theory yet (Nelson-Oppen gap).
+	// Int indices: sharing links the array's (i = j) atom to arithmetic.
+	check_unsat('(declare-const a (Array Int Int))
+(declare-const i Int)
+(declare-const j Int)
+(declare-const v Int)
+(assert (not (= i j)))
+(assert (not (= (select (store a i v) j) (select a j))))
+')
 	check_unsat('(declare-sort U 0)
 (declare-const a (Array U Int))
 (declare-const i U)
@@ -170,13 +176,11 @@ fn test_arrays_sat() {
 	assert out.status == .sat
 }
 
-fn test_arrays_incomplete_is_unknown() {
-	out := solve('(declare-const a (Array Int Int))
-(declare-const i Int)
-(declare-const j Int)
-(declare-const v Int)
-(assert (not (= i j)))
-(assert (not (= (select (store a i v) j) 5)))
+fn test_arith_incomplete_is_unknown() {
+	// 2x = 1 has no integer solution; Fourier-Motzkin only sees the rationals,
+	// so the honest answer is unknown, not sat or unsat.
+	out := solve('(declare-const x Int)
+(assert (= (* 2 x) 1))
 ') or {
 		panic('${err}')
 	}

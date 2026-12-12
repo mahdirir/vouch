@@ -1598,7 +1598,13 @@ pub fn check_farkas(atoms []TheoryAtom, step FarkasStep) !bool {
 }
 
 // ProofStep is a unit-propagation step, a theory lemma, or a definition.
-pub type ProofStep = ArrayStep | CongruenceStep | DefinitionStep | FarkasStep | RupStep | TermStep
+pub type ProofStep = ArrayStep
+	| CongruenceStep
+	| DefinitionStep
+	| FarkasStep
+	| RupStep
+	| SharingStep
+	| TermStep
 
 pub fn format_proof(steps []ProofStep) string {
 	mut out := ''
@@ -1610,6 +1616,7 @@ pub fn format_proof(steps []ProofStep) string {
 			DefinitionStep { s.str() }
 			TermStep { s.str() }
 			ArrayStep { s.str() }
+			SharingStep { s.str() }
 		}
 		out += '\n'
 	}
@@ -1674,6 +1681,22 @@ pub fn parse_proof(text string) ![]ProofStep {
 				i++
 			}
 			steps << ProofStep(ArrayStep{
+				id:   toks[1].int()
+				lits: lits
+			})
+			continue
+		}
+		if toks[0] == 's' {
+			if toks.len < 3 {
+				return error('expected "s <id> <lits...> 0"')
+			}
+			mut lits := []int{}
+			mut i := 2
+			for i < toks.len && toks[i] != '0' {
+				lits << toks[i].int()
+				i++
+			}
+			steps << ProofStep(SharingStep{
 				id:   toks[1].int()
 				lits: lits
 			})
@@ -1831,6 +1854,16 @@ pub fn check_proof_with_eqs(cnf [][]int, atoms []TheoryAtom, eqs []TheoryEq, ste
 					return error('clause id ${step.id} already exists')
 				}
 				check_array_axiom(table, step)!
+				clauses[step.id] = normalize(step.lits)
+			}
+			SharingStep {
+				if step.id <= 0 {
+					return error('invalid clause id ${step.id}')
+				}
+				if step.id in clauses {
+					return error('clause id ${step.id} already exists')
+				}
+				check_sharing(table, atoms, step)!
 				clauses[step.id] = normalize(step.lits)
 			}
 			DefinitionStep {
@@ -2073,6 +2106,112 @@ fn var_in_cnf(cnf [][]int, v int) bool {
 		}
 	}
 	return false
+}
+
+// --- Sharing equality between theories -------------------------------------
+//
+// An equality atom and the arithmetic atoms for its difference must agree:
+//   (not A or B)            when A is (l = r) and B is (+-(l - r) <= 0)
+//   (not B1 or not B2 or A)  when B1 is (l - r <= 0), B2 is (r - l <= 0)
+// This is the kernel-checked core of Nelson-Oppen equality sharing.
+
+pub struct SharingStep {
+pub:
+	id   int
+	lits []int
+}
+
+pub fn (s SharingStep) str() string {
+	mut lits := ''
+	for i, lit in s.lits {
+		if i > 0 {
+			lits += ' '
+		}
+		lits += lit.str()
+	}
+	return 's ${s.id} ${lits} 0'
+}
+
+fn atom_linear(a TheoryAtom) LinearExpr {
+	mut m := map[string]int{}
+	for k, v in a.coeffs {
+		m[k] = v
+	}
+	return LinearExpr{
+		coeffs:   m
+		constant: a.constant
+	}
+}
+
+fn linear_eq(a LinearExpr, b LinearExpr) bool {
+	na := normalize_linear(a)
+	nb := normalize_linear(b)
+	if na.constant != nb.constant || na.coeffs.len != nb.coeffs.len {
+		return false
+	}
+	for k, v in na.coeffs {
+		if (nb.coeffs[k] or { 0 }) != v {
+			return false
+		}
+	}
+	return true
+}
+
+fn eq_diff(q TheoryEq) !LinearExpr {
+	mut e := linearize(q.left)!
+	lin_add(mut e, lin_neg(linearize(q.right)!))
+	return normalize_linear(e)
+}
+
+fn check_sharing(eqs []TheoryEq, atoms []TheoryAtom, step SharingStep) !bool {
+	mut eq_table := map[int]TheoryEq{}
+	for q in eqs {
+		eq_table[q.var_id] = q
+	}
+	mut ar_table := map[int]TheoryAtom{}
+	for a in atoms {
+		ar_table[a.var_id] = a
+	}
+	mut eq_lits := []int{}
+	mut ar_lits := []int{}
+	for lit in step.lits {
+		v := var_of(lit)
+		if v in eq_table {
+			eq_lits << lit
+		} else if v in ar_table {
+			ar_lits << lit
+		} else {
+			return error('step ${step.id}: ${v} is neither an equality nor an arithmetic atom')
+		}
+	}
+	if eq_lits.len != 1 {
+		return error('step ${step.id}: expected exactly one equality literal')
+	}
+	eq_lit := eq_lits[0]
+	diff := eq_diff(eq_table[var_of(eq_lit)])!
+	if eq_lit < 0 {
+		// The equality holds; an arithmetic difference atom is false.
+		if ar_lits.len != 1 || ar_lits[0] < 0 {
+			return error('step ${step.id}: expected one false arithmetic literal')
+		}
+		ar := atom_linear(ar_table[var_of(ar_lits[0])])
+		if !linear_eq(ar, diff) && !linear_eq(ar, lin_neg(diff)) {
+			return error('step ${step.id}: arithmetic atom is not the difference of the equality')
+		}
+		return true
+	}
+	// The equality is false; both difference atoms hold.
+	if ar_lits.len != 2 || ar_lits[0] > 0 || ar_lits[1] > 0 {
+		return error('step ${step.id}: expected two true arithmetic literals')
+	}
+	l1 := atom_linear(ar_table[var_of(ar_lits[0])])
+	l2 := atom_linear(ar_table[var_of(ar_lits[1])])
+	neg_diff := lin_neg(diff)
+	if (linear_eq(l1, diff) && linear_eq(l2, neg_diff))
+		|| (linear_eq(l2, diff) && linear_eq(l1, neg_diff)) {
+		return true
+	}
+	return error('step ${step.id}: arithmetic atoms are not opposite differences of the equality')
 }
 
 // --- Uninterpreted functions -----------------------------------------------

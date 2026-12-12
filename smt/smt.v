@@ -109,8 +109,11 @@ fn solve_query(assertions []kernel.Term, vars map[string]int, decls []frontend.D
 						}
 					}
 					.ok {
-						progress := instantiate_arrays(mut astate)!
+						progress := instantiate_arrays(mut astate, atoms)!
 						if progress {
+							continue
+						}
+						if instantiate_sharing(mut astate, atoms) {
 							continue
 						}
 						if !complete_arrays(astate) {

@@ -65,8 +65,9 @@ Rules:
   never in a wrong answer. Nonlinear terms are rejected.
 - Next milestones: LRAT deletions for bounded checker memory, a simplex-based
   LIA solver with cuts, arrays and quantifiers.
-- Uninterpreted functions are supported, but sorts are not checked and the
-  kernel does not yet share equalities across theories (Nelson-Oppen).
+- Uninterpreted functions are supported, but sorts are not checked. Equality
+  sharing (Nelson-Oppen) covers equality atoms whose arithmetic difference
+  atoms exist; other combinations stay unshared.
 - Arrays instantiate read-over-write and store-over-store, creating missing
   terms and atoms through definitional certificate steps. Extensionality is not
   implemented, and Int-indexed instances stay `unknown` until arithmetic and UF
