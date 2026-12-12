@@ -518,7 +518,8 @@ fn term_of(s Sexp, ctx TermCtx) !kernel.Term {
 			}
 			return kernel.bv_neg(args[0])
 		}
-		'bvand', 'bvor', 'bvxor', 'bvadd', 'bvsub', 'concat', 'bvult', 'bvule', 'bvugt', 'bvuge' {
+		'bvand', 'bvor', 'bvxor', 'bvadd', 'bvsub', 'bvmul', 'concat', 'bvult', 'bvule', 'bvugt',
+		'bvuge' {
 			if args.len != 2 {
 				return error('${op} expects 2 arguments')
 			}
@@ -528,6 +529,7 @@ fn term_of(s Sexp, ctx TermCtx) !kernel.Term {
 				'bvxor' { return kernel.bv_xor(args[0], args[1]) }
 				'bvadd' { return kernel.bv_add(args[0], args[1]) }
 				'bvsub' { return kernel.bv_sub(args[0], args[1]) }
+				'bvmul' { return kernel.bv_mul(args[0], args[1]) }
 				'concat' { return kernel.bv_concat(args[0], args[1]) }
 				'bvult' { return kernel.bv_ult(args[0], args[1]) }
 				'bvule' { return kernel.bv_ule(args[0], args[1]) }

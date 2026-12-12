@@ -47,6 +47,7 @@ pub enum TermKind {
 	bv_xor
 	bv_add
 	bv_sub
+	bv_mul
 	bv_concat
 	bv_extract
 	bv_eq
@@ -221,6 +222,15 @@ pub fn bv_add(a Term, b Term) Term {
 pub fn bv_sub(a Term, b Term) Term {
 	return Term{
 		kind:  .bv_sub
+		name:  ''
+		args:  [a, b]
+		width: a.width
+	}
+}
+
+pub fn bv_mul(a Term, b Term) Term {
+	return Term{
+		kind:  .bv_mul
 		name:  ''
 		args:  [a, b]
 		width: a.width
@@ -559,6 +569,28 @@ fn (mut e Encoder) add_bits(a []int, b []int, carry_in int) ([]int, int) {
 	return out, carry
 }
 
+// mul_bits is shift-add multiplication, truncated to the width of the inputs.
+fn (mut e Encoder) mul_bits(a []int, b []int) []int {
+	false_lit := -e.true_bit()
+	mut acc := []int{len: a.len}
+	for i in 0 .. acc.len {
+		acc[i] = false_lit
+	}
+	for i in 0 .. b.len {
+		mut partial := []int{len: a.len}
+		for j in 0 .. a.len {
+			if j < i {
+				partial[j] = false_lit
+			} else {
+				partial[j] = e.and2(a[j - i], b[i])
+			}
+		}
+		sum, _ := e.add_bits(acc, partial, false_lit)
+		acc = sum.clone()
+	}
+	return acc
+}
+
 fn (mut e Encoder) neg_bits(a []int) []int {
 	mut out := []int{cap: a.len}
 	mut carry := e.true_bit()
@@ -673,6 +705,14 @@ fn (mut e Encoder) blast(t Term, atom_vars map[string]int) ![]int {
 					return out
 				}
 			}
+		}
+		.bv_mul {
+			a := e.blast(t.args[0], atom_vars)!
+			b := e.blast(t.args[1], atom_vars)!
+			if a.len != b.len {
+				return error('bit-vector width mismatch in multiplication')
+			}
+			return e.mul_bits(a, b)
 		}
 		.bv_concat {
 			hi := e.blast(t.args[0], atom_vars)!

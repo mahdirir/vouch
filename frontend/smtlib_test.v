@@ -136,6 +136,17 @@ fn test_bv_ite() {
 	assert solve_and_check('(assert (not (= (ite true #b01 #b10) #b01)))').status == .unsat
 }
 
+fn test_bv_mul() {
+	assert solve_and_check('(assert (= (bvmul #b0011 #b0010) #b0110))').status == .sat
+	assert solve_and_check('(assert (not (= (bvmul #b0011 #b0010) #b0110)))').status == .unsat
+	assert solve_and_check('(declare-const x (_ BitVec 3))
+(assert (not (= (bvmul x #b001) x)))
+').status == .unsat
+	assert solve_and_check('(declare-const x (_ BitVec 3))
+(assert (not (= (bvmul x #b000) #b000)))
+').status == .unsat
+}
+
 fn test_parse_let_and_define_fun() {
 	script := parse_script('(declare-const p Bool)
 (define-fun both ((a Bool) (b Bool)) Bool (and a b))

@@ -94,6 +94,23 @@ third). It was a wash or worse on this engine (random-3sat n=200: 96 s without,
 163 s then 104 s with), so it was reverted. Revisit together with dynamic
 restarts, not before.
 
+## Ranked backlog (research pass)
+
+1. SMT-LIB compatibility: quoted symbols, n-ary `=`, `!` annotations, Int
+   `ite`, `get-model`, `push/pop` with multiple `check-sat`, and answering
+   `unknown` instead of aborting on unsupported constructs.
+2. QF_BV completion: shifts, `udiv/urem/sdiv/srem`, signed comparisons,
+   extensions/rotates, wide constants, hash-consing in the blaster.
+3. EUF + uninterpreted sorts + a kernel-checked congruence lemma (QF_UF).
+4. LRA: simplex over rationals, strict inequalities in Farkas, Real sort.
+5. LIA: branch-and-bound split lemmas on top of simplex.
+6. Arrays: read-over-write and extensionality, as kernel-checked lemmas.
+7. Solver plumbing: real DPLL(T), incremental SAT, resource limits, LRAT
+   deletions.
+8. Quantifiers: e-matching with kernel-checked instantiation steps.
+
+Suggested order: M1 = 1+2, M2 = 3, M3 = 4+5, M4 = 6, M5 = 8 and 7 by measurement.
+
 ## Ideas worth stealing
 
 | Source | What to take |
