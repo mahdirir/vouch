@@ -67,7 +67,10 @@ Rules:
   LIA solver with cuts, arrays and quantifiers.
 - Uninterpreted functions are supported, but sorts are not checked and the
   kernel does not yet share equalities across theories (Nelson-Oppen).
-- Arrays and quantifiers are not implemented yet.
+- Arrays instantiate read-over-write and store-over-store over existing terms.
+  Extensionality is not implemented, and an instance that needs a term the
+  formula never mentions makes the answer `unknown` instead of guessing.
+- Quantifiers are not implemented yet.
 
 ## Non-goals
 

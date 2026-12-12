@@ -1598,7 +1598,7 @@ pub fn check_farkas(atoms []TheoryAtom, step FarkasStep) !bool {
 }
 
 // ProofStep is a unit-propagation step, a theory lemma, or a definition.
-pub type ProofStep = CongruenceStep | DefinitionStep | FarkasStep | RupStep | TermStep
+pub type ProofStep = ArrayStep | CongruenceStep | DefinitionStep | FarkasStep | RupStep | TermStep
 
 pub fn format_proof(steps []ProofStep) string {
 	mut out := ''
@@ -1609,6 +1609,7 @@ pub fn format_proof(steps []ProofStep) string {
 			CongruenceStep { s.str() }
 			DefinitionStep { s.str() }
 			TermStep { s.str() }
+			ArrayStep { s.str() }
 		}
 		out += '\n'
 	}
@@ -1657,6 +1658,22 @@ pub fn parse_proof(text string) ![]ProofStep {
 				i++
 			}
 			steps << ProofStep(CongruenceStep{
+				id:   toks[1].int()
+				lits: lits
+			})
+			continue
+		}
+		if toks[0] == 'r' {
+			if toks.len < 3 {
+				return error('expected "r <id> <lits...> 0"')
+			}
+			mut lits := []int{}
+			mut i := 2
+			for i < toks.len && toks[i] != '0' {
+				lits << toks[i].int()
+				i++
+			}
+			steps << ProofStep(ArrayStep{
 				id:   toks[1].int()
 				lits: lits
 			})
@@ -1806,6 +1823,16 @@ pub fn check_proof_with_eqs(cnf [][]int, atoms []TheoryAtom, eqs []TheoryEq, ste
 				check_congruence(table, step)!
 				clauses[step.id] = normalize(step.lits)
 			}
+			ArrayStep {
+				if step.id <= 0 {
+					return error('invalid clause id ${step.id}')
+				}
+				if step.id in clauses {
+					return error('clause id ${step.id} already exists')
+				}
+				check_array_axiom(table, step)!
+				clauses[step.id] = normalize(step.lits)
+			}
 			DefinitionStep {
 				if step.id <= 0 {
 					return error('invalid atom id ${step.id}')
@@ -1860,6 +1887,17 @@ pub struct ArrayStep {
 pub:
 	id   int
 	lits []int
+}
+
+pub fn (s ArrayStep) str() string {
+	mut lits := ''
+	for i, lit in s.lits {
+		if i > 0 {
+			lits += ' '
+		}
+		lits += lit.str()
+	}
+	return 'r ${s.id} ${lits} 0'
 }
 
 fn term_eq(a Term, b Term) bool {

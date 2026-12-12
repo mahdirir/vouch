@@ -4,7 +4,9 @@ import vouch.kernel
 
 fn check_unsat(text string) {
 	out := solve(text) or { panic('${err}') }
-	assert out.status == .unsat
+	if out.status != .unsat {
+		panic('expected unsat, got ${out.status} for:\n${text}')
+	}
 	ok := check_proof(text, kernel.format_proof(out.proof)) or { panic('${err}') }
 	assert ok
 }
@@ -137,4 +139,46 @@ fn test_multiple_queries() {
 	assert outs[0].status == .sat
 	assert outs[1].status == .unsat
 	assert outs[2].status == .sat
+}
+
+fn test_arrays_read_over_write() {
+	check_unsat('(declare-const a (Array Int Int))
+(declare-const i Int)
+(declare-const v Int)
+(assert (not (= (select (store a i v) i) v)))
+')
+	// The index sort is uninterpreted: with Int indices the (i = j) atom would
+	// not be shared with the arithmetic theory yet (Nelson-Oppen gap).
+	check_unsat('(declare-sort U 0)
+(declare-const a (Array U Int))
+(declare-const i U)
+(declare-const j U)
+(declare-const v Int)
+(assert (not (= i j)))
+(assert (not (= (select (store a i v) j) (select a j))))
+')
+}
+
+fn test_arrays_sat() {
+	out := solve('(declare-const a (Array Int Int))
+(declare-const i Int)
+(declare-const v Int)
+(assert (= (select (store a i v) i) v))
+') or {
+		panic('${err}')
+	}
+	assert out.status == .sat
+}
+
+fn test_arrays_incomplete_is_unknown() {
+	out := solve('(declare-const a (Array Int Int))
+(declare-const i Int)
+(declare-const j Int)
+(declare-const v Int)
+(assert (not (= i j)))
+(assert (not (= (select (store a i v) j) 5)))
+') or {
+		panic('${err}')
+	}
+	assert out.status == .unknown
 }

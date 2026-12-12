@@ -139,6 +139,15 @@ fn parse_sort(s Sexp) !Sort {
 	if s.items.len != 3 {
 		return error('unsupported sort')
 	}
+	if atom_name(s.items[0])! == 'Array' {
+		parse_sort(s.items[1])!
+		parse_sort(s.items[2])!
+		// arrays are uninterpreted as far as the term language is concerned
+		return Sort{
+			kind:  .uf_sort
+			width: 0
+		}
+	}
 	head := atom_name(s.items[0])!
 	kind := atom_name(s.items[1])!
 	if head != '_' || kind != 'BitVec' {
@@ -337,11 +346,11 @@ fn eq_term(a kernel.Term, b kernel.Term) kernel.Term {
 	if kernel.is_bool(a) && kernel.is_bool(b) {
 		return kernel.iff(a, b)
 	}
-	if kernel.is_int(a) || kernel.is_int(b) {
-		return kernel.conj([kernel.int_le(a, b), kernel.int_le(b, a)])
-	}
 	if kernel.is_uf(a) || kernel.is_uf(b) {
 		return kernel.uf_eq(a, b)
+	}
+	if kernel.is_int(a) || kernel.is_int(b) {
+		return kernel.conj([kernel.int_le(a, b), kernel.int_le(b, a)])
 	}
 	return kernel.bv_eq(a, b)
 }
@@ -612,6 +621,18 @@ fn term_of(s Sexp, ctx TermCtx) !kernel.Term {
 				return error('bvneg expects 1 argument')
 			}
 			return kernel.bv_neg(args[0])
+		}
+		'select' {
+			if args.len != 2 {
+				return error('select expects 2 arguments')
+			}
+			return kernel.uf_app('select', args)
+		}
+		'store' {
+			if args.len != 3 {
+				return error('store expects 3 arguments')
+			}
+			return kernel.uf_app('store', args)
 		}
 		'bvand', 'bvor', 'bvxor', 'bvadd', 'bvsub', 'bvmul', 'bvudiv', 'bvurem', 'bvsdiv',
 		'bvsrem', 'bvsmod', 'bvshl', 'bvlshr', 'bvashr', 'bvslt', 'bvsle', 'bvsgt', 'bvsge',

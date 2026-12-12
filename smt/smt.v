@@ -62,46 +62,46 @@ fn unknown_outcome(decls []frontend.Decl, vars map[string]int) SmtOutcome {
 
 // solve_query encodes one assertion set through the kernel and solves it.
 // Boolean models that are inconsistent with the theories get lemmas the
-// kernel checks; an undecidable theory check yields unknown.
+// kernel checks; array axioms are instantiated until a fixpoint; an
+// undecidable or incomplete state yields unknown, never a wrong sat.
 fn solve_query(assertions []kernel.Term, vars map[string]int, decls []frontend.Decl) !SmtOutcome {
 	clauses := kernel.encode(assertions, vars)!
 	atoms := kernel.theory_atoms(assertions, vars)!
 	eqs := kernel.theory_eqs(assertions, vars)!
-	mut cnf := clauses.clone()
-	mut steps := []kernel.ProofStep{}
+	mut astate := new_array_state(eqs, clauses, sat.max_var(clauses) + 1)
 	for {
 		res := sat.solve(sat.Cnf{
-			num_vars: sat.max_var(cnf)
-			clauses:  cnf
+			num_vars: sat.max_var(astate.clauses)
+			clauses:  astate.clauses.clone()
 		})
 		match res.status {
 			.unsat {
 				for s in res.proof {
-					steps << kernel.ProofStep(s)
+					astate.steps << kernel.ProofStep(s)
 				}
 				return SmtOutcome{
 					status: .unsat
 					model:  []int{}
-					proof:  steps
+					proof:  astate.steps.clone()
 					decls:  decls
 					vars:   vars
 					ints:   map[string]int{}
 				}
 			}
 			.sat {
-				tres := check_theory(atoms, eqs, res.model)
+				tres := check_theory(atoms, astate.table, res.model)
 				match tres.status {
 					.conflict {
-						id := cnf.len + 1
-						cnf << tres.lits
+						id := astate.clauses.len + 1
+						astate.clauses << tres.lits.clone()
 						if tres.coeffs.len == 0 {
 							// congruence conflict
-							steps << kernel.ProofStep(kernel.CongruenceStep{
+							astate.steps << kernel.ProofStep(kernel.CongruenceStep{
 								id:   id
 								lits: tres.lits
 							})
 						} else {
-							steps << kernel.ProofStep(kernel.FarkasStep{
+							astate.steps << kernel.ProofStep(kernel.FarkasStep{
 								id:     id
 								lits:   tres.lits
 								coeffs: tres.coeffs
@@ -109,6 +109,13 @@ fn solve_query(assertions []kernel.Term, vars map[string]int, decls []frontend.D
 						}
 					}
 					.ok {
+						progress := instantiate_arrays(mut astate)!
+						if progress {
+							continue
+						}
+						if !complete_arrays(mut astate) {
+							return unknown_outcome(decls, vars)
+						}
 						return SmtOutcome{
 							status: .sat
 							model:  res.model
