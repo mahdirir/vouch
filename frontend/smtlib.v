@@ -2,38 +2,82 @@ module frontend
 
 import vouch.kernel
 
-// Decl is one declared constant. width is 0 for Bool, n for (_ BitVec n).
+pub enum SortKind {
+	bool_sort
+	bv_sort
+	int_sort
+}
+
+// Decl is one declared constant. width is the bit width for bv_sort.
 pub struct Decl {
 pub:
 	name  string
+	kind  SortKind
+	width int
+}
+
+struct Sort {
+	kind  SortKind
 	width int
 }
 
 // Script is the subset of an SMT-LIB2 script that Vouch understands today:
-// boolean and bit-vector declarations and assertions.
+// boolean, bit-vector and integer declarations and assertions.
 pub struct Script {
 pub:
 	decls      []Decl
 	assertions []kernel.Term
 }
 
-// atom_vars maps each boolean variable, and each bit of each bit-vector
-// variable (LSB first, as "name#i"), to a propositional variable number.
-pub fn (s Script) atom_vars() map[string]int {
-	mut m := map[string]int{}
-	mut next := 1
+struct AtomVars {
+mut:
+	vars map[string]int
+	next int
+}
+
+fn (mut a AtomVars) collect(t kernel.Term) ! {
+	if t.kind == .int_le || t.kind == .int_lt {
+		key := kernel.arith_atom_key(t)!
+		if key !in a.vars {
+			a.vars[key] = a.next
+			a.next++
+		}
+		return
+	}
+	for c in t.args {
+		a.collect(c)!
+	}
+}
+
+// atom_vars maps each boolean variable, each bit of each bit-vector variable
+// (LSB first, as "name#i"), and each arithmetic atom to a propositional
+// variable number.
+pub fn (s Script) atom_vars() !map[string]int {
+	mut a := AtomVars{
+		vars: map[string]int{}
+		next: 1
+	}
 	for d in s.decls {
-		if d.width == 0 {
-			m[d.name] = next
-			next++
-		} else {
-			for i in 0 .. d.width {
-				m['${d.name}#${i}'] = next
-				next++
+		match d.kind {
+			.bool_sort {
+				a.vars[kernel.bool_atom_key(d.name)] = a.next
+				a.next++
+			}
+			.bv_sort {
+				for i in 0 .. d.width {
+					a.vars['${d.name}#${i}'] = a.next
+					a.next++
+				}
+			}
+			.int_sort {
+				// integers have no atom of their own; their comparisons do
 			}
 		}
 	}
-	return m
+	for t in s.assertions {
+		a.collect(t)!
+	}
+	return a.vars
 }
 
 fn atom_name(s Sexp) !string {
@@ -43,11 +87,20 @@ fn atom_name(s Sexp) !string {
 	return s.val
 }
 
-// parse_sort returns the bit width of a sort: 0 for Bool, n for (_ BitVec n).
-fn parse_sort(s Sexp) !int {
+// parse_sort reads Bool, Int or (_ BitVec n).
+fn parse_sort(s Sexp) !Sort {
 	if !s.is_list {
 		if s.val == 'Bool' {
-			return 0
+			return Sort{
+				kind:  .bool_sort
+				width: 0
+			}
+		}
+		if s.val == 'Int' {
+			return Sort{
+				kind:  .int_sort
+				width: 0
+			}
 		}
 		return error('unsupported sort `${s.val}`')
 	}
@@ -63,7 +116,10 @@ fn parse_sort(s Sexp) !int {
 	if width <= 0 {
 		return error('bit-vector width must be positive')
 	}
-	return width
+	return Sort{
+		kind:  .bv_sort
+		width: width
+	}
 }
 
 pub fn parse_script(text string) !Script {
@@ -86,14 +142,15 @@ pub fn parse_script(text string) !Script {
 					return error('declare-const expects 2 arguments')
 				}
 				name := atom_name(args[0])!
-				width := parse_sort(args[1])!
+				sort := parse_sort(args[1])!
 				if name in seen {
 					return error('duplicate declaration `${name}`')
 				}
 				seen[name] = true
 				decls << Decl{
 					name:  name
-					width: width
+					kind:  sort.kind
+					width: sort.width
 				}
 			}
 			'declare-fun' {
@@ -104,14 +161,15 @@ pub fn parse_script(text string) !Script {
 				if !args[1].is_list || args[1].items.len != 0 {
 					return error('declare-fun with arguments is not supported yet')
 				}
-				width := parse_sort(args[2])!
+				sort := parse_sort(args[2])!
 				if name in seen {
 					return error('duplicate declaration `${name}`')
 				}
 				seen[name] = true
 				decls << Decl{
 					name:  name
-					width: width
+					kind:  sort.kind
+					width: sort.width
 				}
 			}
 			'assert' {
@@ -134,6 +192,18 @@ pub fn parse_script(text string) !Script {
 	}
 }
 
+fn is_numeral(text string) bool {
+	if text == '' {
+		return false
+	}
+	for ch in text {
+		if ch < `0` || ch > `9` {
+			return false
+		}
+	}
+	return true
+}
+
 fn bv_binary(text string) !kernel.Term {
 	mut value := 0
 	for i in 2 .. text.len {
@@ -153,16 +223,7 @@ fn bv_hex(text string) !kernel.Term {
 	for i in 2 .. text.len {
 		c := text[i..i + 1]
 		digit := match c {
-			'0' { 0 }
-			'1' { 1 }
-			'2' { 2 }
-			'3' { 3 }
-			'4' { 4 }
-			'5' { 5 }
-			'6' { 6 }
-			'7' { 7 }
-			'8' { 8 }
-			'9' { 9 }
+			'0', '1', '2', '3', '4', '5', '6', '7', '8', '9' { c.int() }
 			'a', 'A' { 10 }
 			'b', 'B' { 11 }
 			'c', 'C' { 12 }
@@ -192,12 +253,19 @@ fn term_of(s Sexp, decls []Decl) !kernel.Term {
 		if s.val.starts_with('#x') {
 			return bv_hex(s.val)!
 		}
+		if is_numeral(s.val) {
+			return kernel.int_const(s.val.int())
+		}
+		if s.val.starts_with('-') && is_numeral(s.val[1..]) {
+			return kernel.int_const(s.val.int())
+		}
 		for d in decls {
 			if d.name == s.val {
-				if d.width == 0 {
-					return kernel.atom(s.val)
+				match d.kind {
+					.bool_sort { return kernel.atom(s.val) }
+					.bv_sort { return kernel.bv_var(s.val, d.width) }
+					.int_sort { return kernel.int_var(s.val) }
 				}
-				return kernel.bv_var(s.val, d.width)
 			}
 		}
 		return kernel.atom(s.val)
@@ -261,16 +329,61 @@ fn term_of(s Sexp, decls []Decl) !kernel.Term {
 			if kernel.is_bool(args[0]) && kernel.is_bool(args[1]) {
 				return kernel.iff(args[0], args[1])
 			}
+			if kernel.is_int(args[0]) || kernel.is_int(args[1]) {
+				return kernel.conj([kernel.int_le(args[0], args[1]), kernel.int_le(args[1], args[0])])
+			}
 			return kernel.bv_eq(args[0], args[1])
 		}
 		'ite' {
 			if args.len != 3 {
 				return error('ite expects 3 arguments')
 			}
+			if kernel.is_int(args[1]) || kernel.is_int(args[2]) {
+				return error('ite over Int is not supported yet')
+			}
 			if kernel.is_bool(args[1]) {
 				return kernel.ite(args[0], args[1], args[2])
 			}
 			return kernel.bv_ite(args[0], args[1], args[2])
+		}
+		'+' {
+			return kernel.int_add(args)
+		}
+		'-' {
+			if args.len == 1 {
+				return kernel.int_neg(args[0])
+			}
+			if args.len == 2 {
+				return kernel.int_add([args[0], kernel.int_neg(args[1])])
+			}
+			return error('- expects 1 or 2 arguments')
+		}
+		'*' {
+			return kernel.int_mul(args)
+		}
+		'<' {
+			if args.len != 2 {
+				return error('< expects 2 arguments')
+			}
+			return kernel.int_lt(args[0], args[1])
+		}
+		'<=' {
+			if args.len != 2 {
+				return error('<= expects 2 arguments')
+			}
+			return kernel.int_le(args[0], args[1])
+		}
+		'>' {
+			if args.len != 2 {
+				return error('> expects 2 arguments')
+			}
+			return kernel.int_lt(args[1], args[0])
+		}
+		'>=' {
+			if args.len != 2 {
+				return error('>= expects 2 arguments')
+			}
+			return kernel.int_le(args[1], args[0])
 		}
 		'bvnot' {
 			if args.len != 1 {

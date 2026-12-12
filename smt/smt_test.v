@@ -1,0 +1,63 @@
+module smt
+
+import vouch.kernel
+
+fn check_unsat(text string) {
+	out := solve(text) or { panic('${err}') }
+	assert out.status == .unsat
+	ok := check_proof(text, kernel.format_proof(out.proof)) or { panic('${err}') }
+	assert ok
+}
+
+fn test_arith_unsat_bounds() {
+	check_unsat('(declare-const x Int)
+(assert (<= x 3))
+(assert (>= x 4))
+')
+}
+
+fn test_arith_unsat_constant() {
+	check_unsat('(assert (< 5 3))
+')
+}
+
+fn test_arith_unsat_difference() {
+	check_unsat('(declare-const x Int)
+(declare-const y Int)
+(assert (<= (- x y) 3))
+(assert (<= (- y x) -5))
+')
+}
+
+fn test_arith_sat_model() {
+	out := solve('(declare-const x Int)
+(assert (<= x 3))
+(assert (>= x 1))
+') or {
+		panic('${err}')
+	}
+	assert out.status == .sat
+	assert out.ints['x'] >= 1 && out.ints['x'] <= 3
+}
+
+fn test_arith_sat_equality() {
+	out := solve('(declare-const x Int)
+(assert (= x 5))
+') or {
+		panic('${err}')
+	}
+	assert out.status == .sat
+	assert out.ints['x'] == 5
+}
+
+fn test_arith_nonlinear_is_rejected() {
+	// Multiplication of two unknowns is outside the supported theory slice.
+	solve('(declare-const x Int)
+(declare-const y Int)
+(assert (<= (* x y) 10))
+') or {
+		assert '${err}'.len > 0
+		return
+	}
+	assert false
+}

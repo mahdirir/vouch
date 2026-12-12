@@ -57,13 +57,13 @@ Rules:
 
 ## Known limitations
 
-- The engine is CDCL with RUP certificates checked by the kernel. It has no
-  watched literals, VSIDS, restarts or clause deletion yet, so it is correct
-  but far from fast.
-- Next engine milestones: watched literals, then VSIDS/restarts, then LRAT
-  deletions for a bounded proof checker memory.
-- Bit-vector multiplication, arrays, quantifiers and arithmetic beyond the
-  boolean/bit-vector core are not implemented yet.
+- The engine is CDCL with watched literals, VSIDS, phase saving, restarts and
+  RUP certificates checked by the kernel; clause deletion is not in yet.
+- The arithmetic theory decides difference logic only. Other integer atoms
+  (e.g. products of two variables) end in `unknown`, never in a wrong answer.
+- Next milestones: LRAT deletions for bounded checker memory, a general LIA
+  theory solver (simplex), arrays and quantifiers.
+- Bit-vector multiplication, arrays and quantifiers are not implemented yet.
 
 ## Non-goals
 

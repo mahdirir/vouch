@@ -27,7 +27,7 @@ fn test_solve_smt_bv_model() {
 fn test_check_smt_proof_roundtrip() {
 	text := '(declare-const p Bool)\n(assert (and p (not p)))\n'
 	out := solve_smt(text) or { panic('${err}') }
-	proof := kernel.format_rup_steps(out.proof)
+	proof := kernel.format_proof(out.proof)
 	ok := check_smt_proof(text, proof) or { panic('${err}') }
 	assert ok
 }
@@ -36,7 +36,7 @@ fn test_check_smt_proof_rejects_truncation() {
 	text := '(declare-const p Bool)\n(assert (and p (not p)))\n'
 	out := solve_smt(text) or { panic('${err}') }
 	last := out.proof.len - 1
-	proof := kernel.format_rup_steps(out.proof[..last])
+	proof := kernel.format_proof(out.proof[..last])
 	ok := check_smt_proof(text, proof) or { false }
 	assert !ok
 }

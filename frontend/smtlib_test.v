@@ -18,11 +18,35 @@ fn test_parse_propositional_script() {
 	assert script.assertions[0].kind == .conj
 }
 
+fn test_parse_int_script() {
+	script := parse_script('(declare-const x Int)
+(declare-const y Int)
+(assert (<= (+ x 2) y))
+(assert (= x y))
+') or {
+		panic('${err}')
+	}
+	assert script.decls.len == 2
+	assert script.decls[0].kind == .int_sort
+	assert script.assertions.len == 2
+	assert script.assertions[0].kind == .int_le
+	assert script.assertions[1].kind == .conj
+	vars := script.atom_vars() or { panic('${err}') }
+	mut arith := 0
+	for key in vars.keys() {
+		if key.starts_with('a;') {
+			arith++
+		}
+	}
+	// (<= (+ x 2) y) is one atom; (= x y) is two inequalities, one shared.
+	assert arith == 3
+}
+
 fn test_encoding_is_checked() {
 	script := parse_script('(declare-const p Bool)\n(assert (and p (not p)))\n') or {
 		panic('${err}')
 	}
-	vars := script.atom_vars()
+	vars := script.atom_vars() or { panic('${err}') }
 	cnf := kernel.encode(script.assertions, vars) or { panic('${err}') }
 	ok := kernel.check_encoding(script.assertions, vars, cnf) or { panic('${err}') }
 	assert ok
@@ -35,7 +59,7 @@ fn test_unsat_smt_roundtrip() {
 	script := parse_script('(declare-const p Bool)\n(assert (and p (not p)))\n') or {
 		panic('${err}')
 	}
-	vars := script.atom_vars()
+	vars := script.atom_vars() or { panic('${err}') }
 	cnf := kernel.encode(script.assertions, vars) or { panic('${err}') }
 	res := sat.solve(sat.Cnf{
 		num_vars: sat.max_var(cnf)
@@ -50,7 +74,7 @@ fn test_sat_smt() {
 	script := parse_script('(declare-const p Bool)\n(declare-const q Bool)\n(assert (or p q))\n') or {
 		panic('${err}')
 	}
-	vars := script.atom_vars()
+	vars := script.atom_vars() or { panic('${err}') }
 	cnf := kernel.encode(script.assertions, vars) or { panic('${err}') }
 	res := sat.solve(sat.Cnf{
 		num_vars: sat.max_var(cnf)
@@ -61,7 +85,7 @@ fn test_sat_smt() {
 
 fn solve_and_check(text string) sat.SolveResult {
 	script := parse_script(text) or { panic('${text}\n${err}') }
-	vars := script.atom_vars()
+	vars := script.atom_vars() or { panic('${err}') }
 	cnf := kernel.encode(script.assertions, vars) or { panic('${text}\n${err}') }
 	res := sat.solve(sat.Cnf{
 		num_vars: sat.max_var(cnf)

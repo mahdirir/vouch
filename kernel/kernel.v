@@ -294,6 +294,18 @@ pub fn is_bool(t Term) bool {
 	}
 }
 
+// is_int reports whether `t` denotes a linear integer term.
+pub fn is_int(t Term) bool {
+	match t.kind {
+		.int_const, .int_var, .int_add, .int_mul, .int_neg {
+			return true
+		}
+		else {
+			return false
+		}
+	}
+}
+
 struct Encoder {
 mut:
 	next_var int
@@ -320,10 +332,11 @@ fn (mut e Encoder) true_bit() int {
 fn (mut e Encoder) enc(t Term, atom_vars map[string]int) !int {
 	match t.kind {
 		.atom {
-			if t.name !in atom_vars {
+			key := bool_atom_key(t.name)
+			if key !in atom_vars {
 				return error('atom `${t.name}` is not declared')
 			}
-			return atom_vars[t.name]
+			return atom_vars[key]
 		}
 		.const_true {
 			v := e.fresh()

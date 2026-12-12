@@ -1,9 +1,9 @@
 module main
 
 import os
-import vouch.frontend
 import vouch.kernel
 import vouch.sat
+import vouch.smt
 
 const usage = 'usage:\n  vouch solve <file.cnf|file.smt2>\n  vouch check <file.cnf|file.smt2> <file.proof>\n  vouch version'
 
@@ -38,27 +38,18 @@ fn solve(args []string) {
 		exit(1)
 	}
 	if is_smt2(args[2]) {
-		script := frontend.parse_script(text) or {
+		out := smt.solve(text) or {
 			eprintln('error: ${err}')
 			exit(1)
 		}
-		vars := script.atom_vars()
-		clauses := kernel.encode(script.assertions, vars) or {
-			eprintln('error: ${err}')
-			exit(1)
-		}
-		res := sat.solve(sat.Cnf{
-			num_vars: sat.max_var(clauses)
-			clauses:  clauses
-		})
-		match res.status {
+		match out.status {
 			.sat {
 				println('sat')
-				println('(model ${smt_model_str(res.model, script, vars)})')
+				println('(model ${out.model_str()})')
 			}
 			.unsat {
 				println('unsat')
-				eprint(kernel.format_rup_steps(res.proof))
+				eprint(kernel.format_proof(out.proof))
 			}
 			.unknown {
 				println('unknown')
@@ -101,15 +92,9 @@ fn check(args []string) {
 		eprintln('error: cannot read ${args[3]}: ${err}')
 		exit(1)
 	}
-	mut clauses := [][]int{}
 	if is_smt2(args[2]) {
-		script := frontend.parse_script(input_text) or {
-			eprintln('error: ${err}')
-			exit(1)
-		}
-		vars := script.atom_vars()
-		clauses = kernel.encode(script.assertions, vars) or {
-			eprintln('error: ${err}')
+		smt.check_proof(input_text, proof_text) or {
+			eprintln('invalid: ${err}')
 			exit(1)
 		}
 	} else {
@@ -117,15 +102,14 @@ fn check(args []string) {
 			eprintln('error: ${err}')
 			exit(1)
 		}
-		clauses = cnf.clauses
-	}
-	steps := kernel.parse_rup_proof(proof_text) or {
-		eprintln('error: ${err}')
-		exit(1)
-	}
-	kernel.check_rup(clauses, steps) or {
-		eprintln('invalid: ${err}')
-		exit(1)
+		steps := kernel.parse_rup_proof(proof_text) or {
+			eprintln('error: ${err}')
+			exit(1)
+		}
+		kernel.check_rup(cnf.clauses, steps) or {
+			eprintln('invalid: ${err}')
+			exit(1)
+		}
 	}
 	println('valid')
 }
@@ -139,23 +123,4 @@ fn cnf_model_str(model []int) string {
 		out += if model[v] == 1 { v.str() } else { (-v).str() }
 	}
 	return out
-}
-
-fn smt_model_str(model []int, script frontend.Script, vars map[string]int) string {
-	mut out := ''
-	for d in script.decls {
-		if d.width == 0 {
-			val := if model[vars[d.name]] == 1 { 'true' } else { 'false' }
-			out += '(${d.name} ${val})'
-		} else {
-			mut bits := ''
-			for k in 0 .. d.width {
-				i := d.width - 1 - k
-				bits += if model[vars['${d.name}#${i}']] == 1 { '1' } else { '0' }
-			}
-			out += '(${d.name} #b${bits})'
-		}
-		out += ' '
-	}
-	return out.trim_space()
 }
