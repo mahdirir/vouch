@@ -1,0 +1,6 @@
+; A satisfiable equality: sat.
+(declare-sort U 0)
+(declare-const a U)
+(declare-const b U)
+(assert (= a b))
+(check-sat)

@@ -32,8 +32,9 @@ vouch solve formula.cnf               # sat + model, or unsat
 vouch solve formula.smt2              # same, through the SMT-LIB2 frontend
 vouch solve formula.cnf 2> proof.txt   # keep the proof of an unsat answer
 vouch check formula.cnf proof.txt      # re-check the proof independently
+vouch solve examples/unsat_arith.smt2  # bundled examples: arithmetic, UF, arrays, BV
 
-v test sat                            # run the test suite
+v test .                              # run the test suite
 ```
 
 ## Library
