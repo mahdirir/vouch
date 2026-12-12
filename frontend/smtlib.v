@@ -633,8 +633,8 @@ fn term_of(s Sexp, ctx TermCtx) !kernel.Term {
 			return kernel.uf_app('store', args)
 		}
 		'bvand', 'bvor', 'bvxor', 'bvadd', 'bvsub', 'bvmul', 'bvudiv', 'bvurem', 'bvsdiv',
-		'bvsrem', 'bvsmod', 'bvshl', 'bvlshr', 'bvashr', 'bvslt', 'bvsle', 'bvsgt', 'bvsge',
-		'concat', 'bvult', 'bvule', 'bvugt', 'bvuge' {
+		'bvsrem', 'bvsmod', 'bvshl', 'bvlshr', 'bvashr', 'bvrotl', 'bvrotr', 'bvslt', 'bvsle',
+		'bvsgt', 'bvsge', 'concat', 'bvult', 'bvule', 'bvugt', 'bvuge' {
 			if args.len != 2 {
 				return error('${op} expects 2 arguments')
 			}
@@ -653,6 +653,8 @@ fn term_of(s Sexp, ctx TermCtx) !kernel.Term {
 				'bvshl' { return kernel.bv_shl(args[0], args[1]) }
 				'bvlshr' { return kernel.bv_lshr(args[0], args[1]) }
 				'bvashr' { return kernel.bv_ashr(args[0], args[1]) }
+				'bvrotl' { return kernel.bv_rol(args[0], args[1]) }
+				'bvrotr' { return kernel.bv_ror(args[0], args[1]) }
 				'bvslt' { return kernel.bv_slt(args[0], args[1]) }
 				'bvsle' { return kernel.bv_sle(args[0], args[1]) }
 				'bvsgt' { return kernel.bv_slt(args[1], args[0]) }

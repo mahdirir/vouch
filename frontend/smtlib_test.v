@@ -179,6 +179,16 @@ fn test_bv_shifts() {
 	assert solve_and_check('(assert (not (= (bvashr #b1000 #b0001) #b1100)))').status == .unsat
 }
 
+fn test_bv_variable_rotate() {
+	assert solve_and_check('(assert (= (bvrotl #b1001 #b0001) #b0011))').status == .sat
+	assert solve_and_check('(assert (= (bvrotr #b1001 #b0001) #b1100))').status == .sat
+	assert solve_and_check('(assert (not (= (bvrotl #b1001 #b0001) #b0011)))').status == .unsat
+	// rotating by the width is the identity
+	assert solve_and_check('(declare-const x (_ BitVec 3))
+(assert (not (= (bvrotl x #b011) x)))
+').status == .unsat
+}
+
 fn test_bv_signed_compare() {
 	assert solve_and_check('(assert (bvslt #b1000 #b0000))').status == .sat
 	assert solve_and_check('(assert (not (bvslt #b1000 #b0000)))').status == .unsat

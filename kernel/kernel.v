@@ -76,6 +76,8 @@ pub enum TermKind {
 	bv_sdiv
 	bv_srem
 	bv_smod
+	bv_rol
+	bv_ror
 	uf_app
 	uf_eq
 }
@@ -492,6 +494,24 @@ pub fn uf_eq_key(t Term) string {
 	return 'u;${k2};${k1}'
 }
 
+pub fn bv_rol(a Term, b Term) Term {
+	return Term{
+		kind:  .bv_rol
+		name:  ''
+		args:  [a, b]
+		width: a.width
+	}
+}
+
+pub fn bv_ror(a Term, b Term) Term {
+	return Term{
+		kind:  .bv_ror
+		name:  ''
+		args:  [a, b]
+		width: a.width
+	}
+}
+
 // is_bool reports whether `t` denotes a boolean (as opposed to a bit-vector).
 pub fn is_bool(t Term) bool {
 	match t.kind {
@@ -903,6 +923,22 @@ fn (mut e Encoder) cond_neg(a []int, sign int) []int {
 	return out
 }
 
+// rotate_bits is a barrel rotator: rotate by 2^i (mod n) per bit of the amount.
+fn (mut e Encoder) rotate_bits(a []int, amt []int, left bool) []int {
+	n := a.len
+	mut cur := a.clone()
+	for i in 0 .. amt.len {
+		step := (1 << i) % n
+		mut next := []int{len: n}
+		for j in 0 .. n {
+			idx := if left { (j - step + n) % n } else { (j + step) % n }
+			next[j] = e.mux(amt[i], cur[idx], cur[j])
+		}
+		cur = next.clone()
+	}
+	return cur
+}
+
 fn (mut e Encoder) neg_bits(a []int) []int {
 	mut out := []int{cap: a.len}
 	mut carry := e.true_bit()
@@ -1131,6 +1167,14 @@ fn (mut e Encoder) blast(t Term, atom_vars map[string]int) ![]int {
 			}
 			sum, _ := e.add_bits(base, addend, false_lit)
 			return sum
+		}
+		.bv_rol, .bv_ror {
+			a := e.blast(t.args[0], atom_vars)!
+			amt := e.blast(t.args[1], atom_vars)!
+			if a.len != amt.len {
+				return error('bit-vector width mismatch in rotate')
+			}
+			return e.rotate_bits(a, amt, t.kind == .bv_rol)
 		}
 		.bv_concat {
 			hi := e.blast(t.args[0], atom_vars)!

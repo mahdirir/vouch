@@ -8,20 +8,19 @@ withdrawn as `unknown`. One binary, one proof language, no trust in the search.
 
 ## Status
 
-Early scaffold (v0.0.1). The trusted kernel, the first proof-producing engine
-and the bit-vector core exist; the remaining SMT theories do not yet.
+Early scaffold (v0.0.1): booleans, bit-vectors, integer arithmetic,
+uninterpreted functions and arrays, each with kernel-checked proofs.
 
-- [x] Resolution-proof kernel (trusted, independent of the solver)
-- [x] RUP certificate checking (the LRAT core)
+- [x] RUP certificate checking (the LRAT core, one checker in the trusted base)
 - [x] CDCL engine whose learned clauses are kernel-checked RUP steps
 - [x] DIMACS CNF input; `vouch solve` / `vouch check` CLI
 - [x] SMT-LIB2 frontend for boolean formulas, with kernel-checked Tseitin encoding
-- [x] Bit-blasting and QF_BV core operators (kernel-checked: arithmetic, shifts, signed comparisons, extend/repeat/rotate)
+- [x] Bit-blasting and QF_BV core operators (kernel-checked: arithmetic, division, shifts, rotates, signed comparisons, extend/repeat)
 - [x] Integer arithmetic with kernel-checked Farkas lemmas: difference logic decided exactly, general linear arithmetic by Fourier-Motzkin (may answer `unknown`)
 - [x] Uninterpreted functions (`QF_UF`) with kernel-checked congruence lemmas
 - [x] Arrays (read-over-write, store-over-store) with kernel-checked axiom lemmas; incomplete (no extensionality yet)
 - [x] Incremental scripts: `push` / `pop` and multiple `check-sat`
-- [ ] V program verification
+- [x] V assertion checking with `vcheck` (branches, loops with invariants, inlined or UF-modeled calls)
 
 ## Quickstart
 
@@ -64,10 +63,14 @@ v run vcheck vcheck/testdata/sample.v
 ## Layout
 
 ```
+bench/       benchmark harness
 cmd/vouch/   CLI
+examples/    runnable SMT-LIB and CNF examples
 frontend/    SMT-LIB2 parser, translated into kernel terms
 kernel/      trusted proof checker, term language and CNF encoding
-sat/         untrusted engine: DPLL, Davis-Putnam refutation, DIMACS
+sat/         untrusted engine: CDCL over CNF, DIMACS
+smt/         SMT driver and theory solvers
+vcheck/      assertion checker for a subset of V
 ```
 
 ## Docs
