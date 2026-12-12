@@ -11,12 +11,12 @@ the kernel vouches.
 ## Commands
 
 - Build: `v -o vouch.exe cmd/vouch`
-- Test: `v test sat`
+- Test: `v test sat` and `v test frontend`
 - Format: `v fmt -w .`
 
 ## Invariants (never break)
 
-- kernel/ never imports sat/ or any engine code. It is the trusted base.
+- kernel/ never imports sat/, frontend/ or any engine code. It is the trusted base.
 - kernel/ has no `unsafe`, no C interop, and no dependency outside the stdlib.
 - Every solver answer is a certificate: sat carries a model, unsat carries proof
   steps the kernel accepts.
@@ -28,7 +28,8 @@ the kernel vouches.
 
 ## Layout
 
-- kernel/ - trusted checker and certificate format.
+- kernel/ - trusted checker, certificate format, term language and Tseitin encoding.
+- frontend/ - SMT-LIB2 parsing, translated into kernel terms.
 - sat/ - untrusted engine: DPLL search, Davis-Putnam proof-producing refutation,
   DIMACS parsing.
 - cmd/vouch/ - CLI.

@@ -14,7 +14,7 @@ engine exist; the SMT theories do not yet.
 - [x] Resolution-proof kernel (trusted, independent of the solver)
 - [x] DPLL model search and a Davis-Putnam refutation that emits kernel proofs
 - [x] DIMACS CNF input; `vouch solve` / `vouch check` CLI
-- [ ] SMT-LIB2 frontend
+- [x] SMT-LIB2 frontend for boolean formulas, with kernel-checked Tseitin encoding
 - [ ] Bit-blasting and QF_BV
 - [ ] Arithmetic (QF_LIA/LRA) with Farkas certificates
 - [ ] V API and V program verification
@@ -25,6 +25,7 @@ engine exist; the SMT theories do not yet.
 v -o vouch.exe cmd/vouch
 
 vouch solve formula.cnf               # sat + model, or unsat
+vouch solve formula.smt2              # same, through the SMT-LIB2 frontend
 vouch solve formula.cnf 2> proof.txt   # keep the proof of an unsat answer
 vouch check formula.cnf proof.txt      # re-check the proof independently
 
@@ -35,7 +36,8 @@ v test sat                            # run the test suite
 
 ```
 cmd/vouch/   CLI
-kernel/      trusted proof checker and certificate format
+frontend/    SMT-LIB2 parser, translated into kernel terms
+kernel/      trusted proof checker, term language and CNF encoding
 sat/         untrusted engine: DPLL, Davis-Putnam refutation, DIMACS
 ```
 

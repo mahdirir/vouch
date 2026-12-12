@@ -1,10 +1,11 @@
 module main
 
 import os
+import vouch.frontend
 import vouch.kernel
 import vouch.sat
 
-const usage = 'usage:\n  vouch solve <file.cnf>\n  vouch check <file.cnf> <file.proof>\n  vouch version'
+const usage = 'usage:\n  vouch solve <file.cnf|file.smt2>\n  vouch check <file.cnf|file.smt2> <file.proof>\n  vouch version'
 
 fn main() {
 	args := os.args
@@ -23,6 +24,10 @@ fn main() {
 	}
 }
 
+fn is_smt2(path string) bool {
+	return path.ends_with('.smt2') || path.ends_with('.smt')
+}
+
 fn solve(args []string) {
 	if args.len != 3 {
 		eprintln(usage)
@@ -32,15 +37,49 @@ fn solve(args []string) {
 		eprintln('error: cannot read ${args[2]}: ${err}')
 		exit(1)
 	}
+	if is_smt2(args[2]) {
+		solve_smt(text)
+		return
+	}
+	solve_cnf(text)
+}
+
+fn solve_cnf(text string) {
 	cnf := sat.parse_dimacs(text) or {
 		eprintln('error: ${err}')
 		exit(1)
 	}
 	res := sat.solve(cnf)
+	print_result(res, cnf.num_vars, []string{})
+}
+
+fn solve_smt(text string) {
+	script := frontend.parse_script(text) or {
+		eprintln('error: ${err}')
+		exit(1)
+	}
+	vars := script.atom_vars()
+	clauses := kernel.encode(script.assertions, vars) or {
+		eprintln('error: ${err}')
+		exit(1)
+	}
+	num_vars := sat.max_var(clauses)
+	res := sat.solve(sat.Cnf{
+		num_vars: num_vars
+		clauses:  clauses
+	})
+	print_result(res, num_vars, script.atoms)
+}
+
+fn print_result(res sat.SolveResult, num_vars int, atoms []string) {
 	match res.status {
 		.sat {
 			println('sat')
-			println('(model ${model_str(res.model, cnf.num_vars)})')
+			if atoms.len > 0 {
+				println('(model ${smt_model_str(res.model, atoms)})')
+			} else {
+				println('(model ${model_str(res.model, num_vars)})')
+			}
 		}
 		.unsat {
 			println('unsat')
@@ -58,7 +97,7 @@ fn check(args []string) {
 		eprintln(usage)
 		exit(1)
 	}
-	cnf_text := os.read_file(args[2]) or {
+	input_text := os.read_file(args[2]) or {
 		eprintln('error: cannot read ${args[2]}: ${err}')
 		exit(1)
 	}
@@ -66,15 +105,29 @@ fn check(args []string) {
 		eprintln('error: cannot read ${args[3]}: ${err}')
 		exit(1)
 	}
-	cnf := sat.parse_dimacs(cnf_text) or {
-		eprintln('error: ${err}')
-		exit(1)
+	mut clauses := [][]int{}
+	if is_smt2(args[2]) {
+		script := frontend.parse_script(input_text) or {
+			eprintln('error: ${err}')
+			exit(1)
+		}
+		vars := script.atom_vars()
+		clauses = kernel.encode(script.assertions, vars) or {
+			eprintln('error: ${err}')
+			exit(1)
+		}
+	} else {
+		cnf := sat.parse_dimacs(input_text) or {
+			eprintln('error: ${err}')
+			exit(1)
+		}
+		clauses = cnf.clauses
 	}
 	steps := kernel.parse_proof(proof_text) or {
 		eprintln('error: ${err}')
 		exit(1)
 	}
-	kernel.check(cnf.clauses, steps) or {
+	kernel.check(clauses, steps) or {
 		eprintln('invalid: ${err}')
 		exit(1)
 	}
@@ -88,6 +141,18 @@ fn model_str(model []int, num_vars int) string {
 			out += ' '
 		}
 		out += if model[v] == 1 { v.str() } else { (-v).str() }
+	}
+	return out
+}
+
+fn smt_model_str(model []int, atoms []string) string {
+	mut out := ''
+	for i, a in atoms {
+		if i > 0 {
+			out += ' '
+		}
+		val := if model[i + 1] == 1 { 'true' } else { 'false' }
+		out += '(${a} ${val})'
 	}
 	return out
 }

@@ -96,9 +96,25 @@ pub fn parse_dimacs(text string) !Cnf {
 	}
 }
 
+// max_var returns the largest variable mentioned in `clauses`.
+pub fn max_var(clauses [][]int) int {
+	mut m := 0
+	for c in clauses {
+		for lit in c {
+			v := var_of(lit)
+			if v > m {
+				m = v
+			}
+		}
+	}
+	return m
+}
+
 // solve searches for a model first, and only when that fails does it run the
 // proof-producing refutation. An answer without a certificate is `unknown`.
 pub fn solve(cnf Cnf) SolveResult {
+	mv := max_var(cnf.clauses)
+	num_vars := if mv > cnf.num_vars { mv } else { cnf.num_vars }
 	for c in cnf.clauses {
 		if c.len == 0 {
 			return SolveResult{
@@ -108,7 +124,7 @@ pub fn solve(cnf Cnf) SolveResult {
 			}
 		}
 	}
-	if model := dpll(cnf.clauses, cnf.num_vars) {
+	if model := dpll(cnf.clauses, num_vars) {
 		return SolveResult{
 			status: .sat
 			model:  model
@@ -229,16 +245,16 @@ fn dp_refute(clauses [][]int) ([]kernel.ProofStep, bool) {
 	mut steps := []kernel.ProofStep{}
 	mut active := store.keys()
 	active.sort()
-	mut max_var := 0
+	mut top_var := 0
 	for _, lits in store {
 		for lit in lits {
 			v := var_of(lit)
-			if v > max_var {
-				max_var = v
+			if v > top_var {
+				top_var = v
 			}
 		}
 	}
-	for v in 1 .. (max_var + 1) {
+	for v in 1 .. (top_var + 1) {
 		mut pos := []int{}
 		mut neg := []int{}
 		mut others := []int{}

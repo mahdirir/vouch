@@ -167,3 +167,255 @@ pub fn check(cnf [][]int, steps []ProofStep) !bool {
 	}
 	return error('proof does not derive the empty clause')
 }
+
+// --- Boolean terms and checked CNF encoding -------------------------------
+
+// The frontend translates SMT-LIB into these terms. The kernel alone turns
+// them into CNF (Tseitin), so the engine cannot smuggle in a different formula.
+
+pub enum TermKind {
+	atom
+	const_true
+	const_false
+	neg
+	conj
+	disj
+	implies
+	iff
+	ite
+}
+
+pub struct Term {
+pub:
+	kind TermKind
+	name string
+	args []Term
+}
+
+pub fn atom(name string) Term {
+	return Term{
+		kind: .atom
+		name: name
+		args: []Term{}
+	}
+}
+
+pub fn ttrue() Term {
+	return Term{
+		kind: .const_true
+		name: ''
+		args: []Term{}
+	}
+}
+
+pub fn tfalse() Term {
+	return Term{
+		kind: .const_false
+		name: ''
+		args: []Term{}
+	}
+}
+
+pub fn neg(t Term) Term {
+	return Term{
+		kind: .neg
+		name: ''
+		args: [t]
+	}
+}
+
+pub fn conj(args []Term) Term {
+	return Term{
+		kind: .conj
+		name: ''
+		args: args
+	}
+}
+
+pub fn disj(args []Term) Term {
+	return Term{
+		kind: .disj
+		name: ''
+		args: args
+	}
+}
+
+pub fn impl(a Term, b Term) Term {
+	return Term{
+		kind: .implies
+		name: ''
+		args: [a, b]
+	}
+}
+
+pub fn iff(a Term, b Term) Term {
+	return Term{
+		kind: .iff
+		name: ''
+		args: [a, b]
+	}
+}
+
+pub fn ite(c Term, a Term, b Term) Term {
+	return Term{
+		kind: .ite
+		name: ''
+		args: [c, a, b]
+	}
+}
+
+struct Encoder {
+mut:
+	next_var int
+	clauses  [][]int
+}
+
+fn (mut e Encoder) fresh() int {
+	v := e.next_var
+	e.next_var++
+	return v
+}
+
+fn (mut e Encoder) enc(t Term, atom_vars map[string]int) !int {
+	match t.kind {
+		.atom {
+			if t.name !in atom_vars {
+				return error('atom `${t.name}` is not declared')
+			}
+			return atom_vars[t.name]
+		}
+		.const_true {
+			v := e.fresh()
+			e.clauses << [v]
+			return v
+		}
+		.const_false {
+			v := e.fresh()
+			e.clauses << [-v]
+			return v
+		}
+		.neg {
+			l := e.enc(t.args[0], atom_vars)!
+			v := e.fresh()
+			e.clauses << [-v, -l]
+			e.clauses << [v, l]
+			return v
+		}
+		.conj {
+			mut lits := []int{}
+			for a in t.args {
+				lits << e.enc(a, atom_vars)!
+			}
+			v := e.fresh()
+			if lits.len == 0 {
+				e.clauses << [v]
+				return v
+			}
+			for l in lits {
+				e.clauses << [-v, l]
+			}
+			mut big := [v]
+			for l in lits {
+				big << -l
+			}
+			e.clauses << big
+			return v
+		}
+		.disj {
+			mut lits := []int{}
+			for a in t.args {
+				lits << e.enc(a, atom_vars)!
+			}
+			v := e.fresh()
+			if lits.len == 0 {
+				e.clauses << [-v]
+				return v
+			}
+			for l in lits {
+				e.clauses << [v, -l]
+			}
+			mut big := [-v]
+			for l in lits {
+				big << l
+			}
+			e.clauses << big
+			return v
+		}
+		.implies {
+			return e.enc(disj([neg(t.args[0]), t.args[1]]), atom_vars)!
+		}
+		.iff {
+			a := e.enc(t.args[0], atom_vars)!
+			b := e.enc(t.args[1], atom_vars)!
+			v := e.fresh()
+			e.clauses << [-v, -a, b]
+			e.clauses << [-v, a, -b]
+			e.clauses << [v, a, b]
+			e.clauses << [v, -a, -b]
+			return v
+		}
+		.ite {
+			c := e.enc(t.args[0], atom_vars)!
+			a := e.enc(t.args[1], atom_vars)!
+			b := e.enc(t.args[2], atom_vars)!
+			v := e.fresh()
+			e.clauses << [-c, -a, v]
+			e.clauses << [-c, a, -v]
+			e.clauses << [c, -b, v]
+			e.clauses << [c, b, -v]
+			return v
+		}
+	}
+}
+
+// encode returns the Tseitin CNF of `assertions` over `atom_vars`.
+pub fn encode(assertions []Term, atom_vars map[string]int) ![][]int {
+	mut next := 1
+	for _, v in atom_vars {
+		if v >= next {
+			next = v + 1
+		}
+	}
+	mut e := Encoder{
+		next_var: next
+		clauses:  [][]int{}
+	}
+	for a in assertions {
+		root := e.enc(a, atom_vars)!
+		e.clauses << [root]
+	}
+	return e.clauses
+}
+
+fn clause_key(c []int) string {
+	mut norm := normalize(c)
+	norm.sort()
+	mut out := ''
+	for i, lit in norm {
+		if i > 0 {
+			out += ' '
+		}
+		out += lit.str()
+	}
+	return out
+}
+
+// check_encoding verifies that `cnf` is exactly the encoding the kernel would
+// produce for `assertions`, so the engine cannot substitute a different formula.
+pub fn check_encoding(assertions []Term, atom_vars map[string]int, cnf [][]int) !bool {
+	expected := encode(assertions, atom_vars)!
+	mut want := []string{}
+	for c in expected {
+		want << clause_key(c)
+	}
+	mut got := []string{}
+	for c in cnf {
+		got << clause_key(c)
+	}
+	want.sort()
+	got.sort()
+	if want != got {
+		return error('CNF is not the Tseitin encoding of the assertions')
+	}
+	return true
+}
