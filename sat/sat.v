@@ -117,6 +117,7 @@ struct Cdcl {
 mut:
 	clauses    [][]int
 	watches    [][]int // lit_index(lit) -> clauses watching lit
+	occ        [][]int // lit_index(lit) -> clauses containing lit
 	assignment []int   // var -> 1 (true), -1 (false), 0 (unassigned)
 	level      []int   // var -> decision level
 	reason     []int   // var -> clause id that implied it, 0 for decisions
@@ -350,25 +351,59 @@ fn (mut s Cdcl) backtrack(level int) {
 // current clause database and records the clauses used, ending with a conflict.
 // The kernel checks this sequence independently, so the hints need not be
 // pretty, only valid.
+//
+// Clauses are reached through the occurrence lists, so the replay only touches
+// clauses whose literals actually got falsified.
 fn (mut s Cdcl) rup_hints(learned []int) ?[]int {
 	mut assign := map[int]int{}
 	for lit in learned {
 		assign[var_of(lit)] = if lit > 0 { -1 } else { 1 }
 	}
 	mut hints := []int{}
-	for {
-		mut chosen := 0
-		mut unit := 0
-		for idx, c in s.clauses {
+	mut queue := []int{}
+	// Seed with unit clauses and immediate conflicts.
+	for idx, c in s.clauses {
+		mut unassigned := 0
+		mut u := 0
+		mut satisfied := false
+		for lit in c {
+			val := assign[var_of(lit)] or { 0 }
+			if val == 0 {
+				unassigned++
+				u = lit
+			} else if (lit > 0 && val == 1) || (lit < 0 && val == -1) {
+				satisfied = true
+				break
+			}
+		}
+		if satisfied {
+			continue
+		}
+		if unassigned == 0 {
+			hints << idx + 1
+			return hints
+		}
+		if unassigned == 1 {
+			hints << idx + 1
+			assign[var_of(u)] = if u > 0 { 1 } else { -1 }
+			queue << u
+		}
+	}
+	mut q := 0
+	for q < queue.len {
+		lit := queue[q]
+		q++
+		for cid in s.occ[lit_index(-lit)] {
+			c := s.clauses[cid - 1]
 			mut unassigned := 0
 			mut u := 0
 			mut satisfied := false
-			for lit in c {
-				val := assign[var_of(lit)] or { 0 }
+			for l in c {
+				val := assign[var_of(l)] or { 0 }
 				if val == 0 {
 					unassigned++
-					u = lit
-				} else if (lit > 0 && val == 1) || (lit < 0 && val == -1) {
+					u = l
+				} else if (l > 0 && val == 1) || (l < 0 && val == -1) {
 					satisfied = true
 					break
 				}
@@ -377,22 +412,17 @@ fn (mut s Cdcl) rup_hints(learned []int) ?[]int {
 				continue
 			}
 			if unassigned == 0 {
-				hints << idx + 1
+				hints << cid
 				return hints
 			}
 			if unassigned == 1 {
-				chosen = idx + 1
-				unit = u
-				break
+				hints << cid
+				assign[var_of(u)] = if u > 0 { 1 } else { -1 }
+				queue << u
 			}
 		}
-		if chosen == 0 {
-			return none
-		}
-		hints << chosen
-		assign[var_of(unit)] = if unit > 0 { 1 } else { -1 }
 	}
-	return hints
+	return none
 }
 
 fn (mut s Cdcl) add_learned(c []int) int {
@@ -401,6 +431,9 @@ fn (mut s Cdcl) add_learned(c []int) int {
 	if c.len >= 2 {
 		s.watches[lit_index(c[0])] << id
 		s.watches[lit_index(c[1])] << id
+	}
+	for lit in c {
+		s.occ[lit_index(lit)] << id
 	}
 	return id
 }
@@ -461,6 +494,7 @@ pub fn solve(cnf Cnf) SolveResult {
 	mut s := Cdcl{
 		clauses:    [][]int{}
 		watches:    [][]int{len: 2 * (num_vars + 1)}
+		occ:        [][]int{len: 2 * (num_vars + 1)}
 		assignment: []int{len: num_vars + 1}
 		level:      []int{len: num_vars + 1}
 		reason:     []int{len: num_vars + 1}
@@ -489,6 +523,9 @@ pub fn solve(cnf Cnf) SolveResult {
 		} else {
 			s.watches[lit_index(norm[0])] << id
 			s.watches[lit_index(norm[1])] << id
+		}
+		for lit in norm {
+			s.occ[lit_index(lit)] << id
 		}
 	}
 	if !s.ok {
