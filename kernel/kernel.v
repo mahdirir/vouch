@@ -1774,6 +1774,118 @@ pub fn check_proof_with_eqs(cnf [][]int, atoms []TheoryAtom, eqs []TheoryEq, ste
 	return error('proof does not derive the empty clause')
 }
 
+// --- Arrays ----------------------------------------------------------------
+//
+// Arrays are the uninterpreted functions `select` and `store` constrained by
+// the standard axioms. An ArrayStep is a lemma that must be an instance of one:
+//   select(store(a, i, v), i) = v
+//   i != j  ->  select(store(a, i, v), j) = select(a, j)
+//   store(store(a, i, v), i, w) = store(a, i, w)
+// Each lemma literal is an equality atom named by var_id, and is assumed false
+// when checking.
+
+pub struct ArrayStep {
+pub:
+	id   int
+	lits []int
+}
+
+fn term_eq(a Term, b Term) bool {
+	if a.kind != b.kind || a.name != b.name || a.width != b.width || a.value != b.value
+		|| a.hi != b.hi || a.lo != b.lo || a.args.len != b.args.len {
+		return false
+	}
+	for i in 0 .. a.args.len {
+		if !term_eq(a.args[i], b.args[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+fn is_app(t Term, name string, arity int) bool {
+	return t.kind == .uf_app && t.name == name && t.args.len == arity
+}
+
+fn rw_same_pair(x Term, y Term) bool {
+	if !is_app(x, 'select', 2) || !is_app(x.args[0], 'store', 3) {
+		return false
+	}
+	st := x.args[0]
+	return term_eq(x.args[1], st.args[1]) && term_eq(y, st.args[2])
+}
+
+fn rw_same(q TheoryEq) bool {
+	return rw_same_pair(q.left, q.right) || rw_same_pair(q.right, q.left)
+}
+
+fn rw_diff_check(idx_eq TheoryEq, x Term, y Term) bool {
+	if !is_app(x, 'select', 2) || !is_app(x.args[0], 'store', 3) || !is_app(y, 'select', 2) {
+		return false
+	}
+	st := x.args[0]
+	i := st.args[1]
+	j := x.args[1]
+	if !term_eq(y.args[0], st.args[0]) || !term_eq(y.args[1], j) {
+		return false
+	}
+	return (term_eq(idx_eq.left, i) && term_eq(idx_eq.right, j))
+		|| (term_eq(idx_eq.left, j) && term_eq(idx_eq.right, i))
+}
+
+fn rw_diff_index(idx_eq TheoryEq, sel_eq TheoryEq) bool {
+	return rw_diff_check(idx_eq, sel_eq.left, sel_eq.right)
+		|| rw_diff_check(idx_eq, sel_eq.right, sel_eq.left)
+}
+
+fn ss_same_pair(x Term, y Term) bool {
+	if !is_app(x, 'store', 3) || !is_app(x.args[0], 'store', 3) || !is_app(y, 'store', 3) {
+		return false
+	}
+	inner := x.args[0]
+	return term_eq(x.args[1], inner.args[1]) && term_eq(y.args[0], inner.args[0])
+		&& term_eq(y.args[1], inner.args[1]) && term_eq(y.args[2], x.args[2])
+}
+
+fn ss_same(q TheoryEq) bool {
+	return ss_same_pair(q.left, q.right) || ss_same_pair(q.right, q.left)
+}
+
+// check_array_axiom accepts a lemma only if it is an instance of one of the
+// array axioms above. Extra literals are allowed: they only weaken the lemma.
+pub fn check_array_axiom(eqs []TheoryEq, step ArrayStep) !bool {
+	mut table := map[int]TheoryEq{}
+	for q in eqs {
+		table[q.var_id] = q
+	}
+	mut positives := []TheoryEq{}
+	for lit in step.lits {
+		v := var_of(lit)
+		if v !in table {
+			return error('step ${step.id}: ${v} is not an equality atom')
+		}
+		if lit > 0 {
+			positives << table[v]
+		}
+	}
+	for q in positives {
+		if rw_same(q) || ss_same(q) {
+			return true
+		}
+	}
+	for p1 in positives {
+		for p2 in positives {
+			if p1.var_id == p2.var_id {
+				continue
+			}
+			if rw_diff_index(p1, p2) {
+				return true
+			}
+		}
+	}
+	return error('step ${step.id}: not an array axiom instance')
+}
+
 // --- Uninterpreted functions -----------------------------------------------
 
 // TheoryEq is an equality atom as the engine sees it: `left = right` holds

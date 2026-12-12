@@ -223,3 +223,104 @@ fn test_congruence_accepts_function_congruence() {
 	}
 	assert (check_congruence(eqs, bad) or { false }) == false
 }
+
+fn sel(arr Term, idx Term) Term {
+	return uf_app('select', [arr, idx])
+}
+
+fn sto(arr Term, idx Term, val Term) Term {
+	return uf_app('store', [arr, idx, val])
+}
+
+fn test_array_read_over_write_same() {
+	a := uf_app('a', [])
+	i := uf_app('i', [])
+	val := uf_app('v', [])
+	eqs := [
+		TheoryEq{
+			var_id: 1
+			left:   sel(sto(a, i, val), i)
+			right:  val
+		},
+	]
+	step := ArrayStep{
+		id:   2
+		lits: [1]
+	}
+	assert check_array_axiom(eqs, step) or { panic('${err}') }
+	// A different select index is not an instance.
+	eqs2 := [
+		TheoryEq{
+			var_id: 1
+			left:   sel(sto(a, i, val), uf_app('j', []))
+			right:  val
+		},
+	]
+	assert (check_array_axiom(eqs2, step) or { false }) == false
+}
+
+fn test_array_read_over_write_diff() {
+	a := uf_app('a', [])
+	i := uf_app('i', [])
+	j := uf_app('j', [])
+	val := uf_app('v', [])
+	eqs := [
+		TheoryEq{
+			var_id: 1
+			left:   i
+			right:  j
+		},
+		TheoryEq{
+			var_id: 2
+			left:   sel(sto(a, i, val), j)
+			right:  sel(a, j)
+		},
+	]
+	step := ArrayStep{
+		id:   3
+		lits: [1, 2]
+	}
+	assert check_array_axiom(eqs, step) or { panic('${err}') }
+	// The assumed disequality must be between the store index and the select index.
+	eqs2 := [
+		TheoryEq{
+			var_id: 1
+			left:   i
+			right:  j
+		},
+		TheoryEq{
+			var_id: 2
+			left:   sel(sto(a, i, val), i)
+			right:  sel(a, i)
+		},
+	]
+	assert (check_array_axiom(eqs2, step) or { false }) == false
+}
+
+fn test_array_store_over_store() {
+	a := uf_app('a', [])
+	i := uf_app('i', [])
+	val := uf_app('v', [])
+	w := uf_app('w', [])
+	eqs := [
+		TheoryEq{
+			var_id: 1
+			left:   sto(sto(a, i, val), i, w)
+			right:  sto(a, i, w)
+		},
+	]
+	step := ArrayStep{
+		id:   2
+		lits: [1]
+	}
+	assert check_array_axiom(eqs, step) or { panic('${err}') }
+	// An unrelated equality is rejected.
+	eqs2 := [
+		TheoryEq{
+			var_id: 1
+			left:   sel(a, i)
+			right:  sel(a, i)
+		},
+	]
+	assert (check_array_axiom(eqs2, step) or { false }) == false
+}
