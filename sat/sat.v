@@ -3,7 +3,7 @@ module sat
 import vouch.kernel
 
 // The untrusted engine. Its answers are only as good as the certificates the
-// kernel accepts, so this module is free to be fast and clever later.
+// kernel accepts, so it is free to be fast and clever.
 
 pub enum Status {
 	sat
@@ -21,7 +21,7 @@ pub struct SolveResult {
 pub:
 	status Status
 	model  []int
-	proof  []kernel.ProofStep
+	proof  []kernel.RupStep
 }
 
 fn var_of(lit int) int {
@@ -41,15 +41,17 @@ fn normalize(lits []int) []int {
 	return out
 }
 
-fn is_tautology(lits []int) bool {
-	mut seen := map[int]bool{}
-	for lit in lits {
-		if -lit in seen {
-			return true
+pub fn max_var(clauses [][]int) int {
+	mut m := 0
+	for c in clauses {
+		for lit in c {
+			v := var_of(lit)
+			if v > m {
+				m = v
+			}
 		}
-		seen[lit] = true
 	}
-	return false
+	return m
 }
 
 // parse_dimacs reads the classic DIMACS CNF format:
@@ -96,76 +98,45 @@ pub fn parse_dimacs(text string) !Cnf {
 	}
 }
 
-// max_var returns the largest variable mentioned in `clauses`.
-pub fn max_var(clauses [][]int) int {
-	mut m := 0
-	for c in clauses {
-		for lit in c {
-			v := var_of(lit)
-			if v > m {
-				m = v
-			}
-		}
-	}
-	return m
+// Cdcl is a conflict-driven clause-learning solver. Every learned clause is
+// recorded as a RUP step, so the kernel can check the whole refutation.
+struct Cdcl {
+mut:
+	clauses    [][]int // index + 1 is the clause id
+	assignment []int   // var -> 1 (true), -1 (false), 0 (unassigned)
+	level      []int   // var -> decision level
+	reason     []int   // var -> clause id that implied it, 0 for decisions
+	trail      []int   // assigned literals, in assignment order
+	trail_lim  []int   // trail index where each decision level starts
+	num_vars   int
+	proof      []kernel.RupStep
+	conflicts  int
 }
 
-// solve searches for a model first, and only when that fails does it run the
-// proof-producing refutation. An answer without a certificate is `unknown`.
-pub fn solve(cnf Cnf) SolveResult {
-	mv := max_var(cnf.clauses)
-	num_vars := if mv > cnf.num_vars { mv } else { cnf.num_vars }
-	for c in cnf.clauses {
-		if c.len == 0 {
-			return SolveResult{
-				status: .unsat
-				model:  []int{}
-				proof:  []kernel.ProofStep{}
-			}
-		}
-	}
-	if model := dpll(cnf.clauses, num_vars) {
-		return SolveResult{
-			status: .sat
-			model:  model
-			proof:  []kernel.ProofStep{}
-		}
-	}
-	proof, derived := dp_refute(cnf.clauses)
-	if derived {
-		return SolveResult{
-			status: .unsat
-			model:  []int{}
-			proof:  proof
-		}
-	}
-	return SolveResult{
-		status: .unknown
-		model:  []int{}
-		proof:  proof
-	}
+fn (mut s Cdcl) assign(lit int, reason int) {
+	v := var_of(lit)
+	s.assignment[v] = if lit > 0 { 1 } else { -1 }
+	s.level[v] = s.trail_lim.len
+	s.reason[v] = reason
+	s.trail << lit
 }
 
-fn dpll(clauses [][]int, num_vars int) ?[]int {
-	assignment := []int{len: num_vars + 1}
-	return dpll_rec(clauses, num_vars, assignment)
-}
-
-fn dpll_rec(clauses [][]int, num_vars int, assignment []int) ?[]int {
-	mut a := assignment.clone()
-	// Unit propagation to a fixpoint.
+// propagate performs unit propagation over all clauses and returns the id of
+// a conflicting clause, or 0. The scan is naive on purpose: correctness first.
+fn (mut s Cdcl) propagate() int {
 	for {
-		mut changed := false
-		for clause in clauses {
-			mut unassigned := 0
-			mut last := 0
+		mut confl := 0
+		mut progressed := false
+		for idx, c in s.clauses {
 			mut satisfied := false
-			for lit in clause {
-				v := var_of(lit)
-				if a[v] == 0 {
+			mut unassigned := 0
+			mut unit := 0
+			for lit in c {
+				val := s.assignment[var_of(lit)]
+				if val == 0 {
 					unassigned++
-					last = lit
-				} else if (lit > 0 && a[v] == 1) || (lit < 0 && a[v] == -1) {
+					unit = lit
+				} else if (lit > 0 && val == 1) || (lit < 0 && val == -1) {
 					satisfied = true
 					break
 				}
@@ -174,165 +145,267 @@ fn dpll_rec(clauses [][]int, num_vars int, assignment []int) ?[]int {
 				continue
 			}
 			if unassigned == 0 {
-				return none
+				confl = idx + 1
+				break
 			}
 			if unassigned == 1 {
-				v := var_of(last)
-				a[v] = if last > 0 { 1 } else { -1 }
-				changed = true
+				s.assign(unit, idx + 1)
+				progressed = true
 			}
 		}
-		if !changed {
-			break
+		if confl > 0 {
+			return confl
+		}
+		if !progressed {
+			return 0
 		}
 	}
-	mut all_satisfied := true
-	for clause in clauses {
-		mut satisfied := false
-		for lit in clause {
+	return 0
+}
+
+fn resolve(a []int, b []int, pivot_var int) []int {
+	mut out := []int{cap: a.len + b.len}
+	for lit in a {
+		if var_of(lit) != pivot_var {
+			out << lit
+		}
+	}
+	for lit in b {
+		if var_of(lit) != pivot_var {
+			out << lit
+		}
+	}
+	return normalize(out)
+}
+
+struct Analysis {
+	learned []int
+	btlevel int
+	uip     int
+}
+
+// analyze performs first-UIP conflict analysis: resolve the conflict clause
+// with the reasons of the latest assigned literals until one literal from the
+// current level remains (the UIP). That literal is the asserting one.
+fn (mut s Cdcl) analyze(confl int) Analysis {
+	cur_level := s.trail_lim.len
+	mut seen := map[int]bool{}
+	mut counter := 0
+	mut lower := []int{}
+	mut cur := s.clauses[confl - 1]
+	mut idx := s.trail.len - 1
+	for lit in cur {
+		v := var_of(lit)
+		if seen[v] || s.level[v] == 0 {
+			continue
+		}
+		seen[v] = true
+		if s.level[v] == cur_level {
+			counter++
+		} else {
+			lower << lit
+		}
+	}
+	mut uip := 0
+	for counter > 0 {
+		for idx >= 0 && !seen[var_of(s.trail[idx])] {
+			idx--
+		}
+		p := s.trail[idx]
+		idx--
+		seen[var_of(p)] = false
+		counter--
+		if counter == 0 {
+			uip = -p
+			break
+		}
+		r := s.reason[var_of(p)]
+		cur = resolve(cur, s.clauses[r - 1], var_of(p))
+		for lit in cur {
 			v := var_of(lit)
-			if (lit > 0 && a[v] == 1) || (lit < 0 && a[v] == -1) {
-				satisfied = true
+			if seen[v] || s.level[v] == 0 {
+				continue
+			}
+			seen[v] = true
+			if s.level[v] == cur_level {
+				counter++
+			} else {
+				lower << lit
+			}
+		}
+	}
+	mut learned := []int{cap: lower.len + 1}
+	learned << uip
+	for lit in lower {
+		learned << lit
+	}
+	learned = normalize(learned)
+	mut btlevel := 0
+	for lit in learned {
+		l := s.level[var_of(lit)]
+		if l > btlevel && l < cur_level {
+			btlevel = l
+		}
+	}
+	return Analysis{
+		learned: learned
+		btlevel: btlevel
+		uip:     uip
+	}
+}
+
+fn (mut s Cdcl) backtrack(level int) {
+	if s.trail_lim.len <= level {
+		return
+	}
+	start := s.trail_lim[level]
+	for i in start .. s.trail.len {
+		v := var_of(s.trail[i])
+		s.assignment[v] = 0
+		s.level[v] = 0
+		s.reason[v] = 0
+	}
+	s.trail = s.trail[..start]
+	s.trail_lim = s.trail_lim[..level]
+}
+
+// rup_hints replays unit propagation under the negation of `learned` over the
+// current clause database and records the clauses used, ending with a conflict.
+// The kernel checks this sequence independently, so the hints need not be
+// pretty, only valid.
+fn (mut s Cdcl) rup_hints(learned []int) []int {
+	mut assign := map[int]int{}
+	for lit in learned {
+		assign[var_of(lit)] = if lit > 0 { -1 } else { 1 }
+	}
+	mut hints := []int{}
+	for {
+		mut chosen := 0
+		mut unit := 0
+		for idx, c in s.clauses {
+			mut unassigned := 0
+			mut u := 0
+			mut satisfied := false
+			for lit in c {
+				val := assign[var_of(lit)] or { 0 }
+				if val == 0 {
+					unassigned++
+					u = lit
+				} else if (lit > 0 && val == 1) || (lit < 0 && val == -1) {
+					satisfied = true
+					break
+				}
+			}
+			if satisfied {
+				continue
+			}
+			if unassigned == 0 {
+				hints << idx + 1
+				return hints
+			}
+			if unassigned == 1 {
+				chosen = idx + 1
+				unit = u
 				break
 			}
 		}
-		if !satisfied {
-			all_satisfied = false
-			break
+		if chosen == 0 {
+			return hints
 		}
+		hints << chosen
+		assign[var_of(unit)] = if unit > 0 { 1 } else { -1 }
 	}
-	if all_satisfied {
-		for v in 1 .. (num_vars + 1) {
-			if a[v] == 0 {
-				a[v] = -1
-			}
-		}
-		return a
-	}
-	mut pick := 0
-	for v in 1 .. (num_vars + 1) {
-		if a[v] == 0 {
-			pick = v
-			break
-		}
-	}
-	if pick == 0 {
-		return none
-	}
-	a[pick] = 1
-	if r := dpll_rec(clauses, num_vars, a) {
-		return r
-	}
-	a[pick] = -1
-	if r := dpll_rec(clauses, num_vars, a) {
-		return r
-	}
-	return none
+	return hints
 }
 
-// dp_refute eliminates variables Davis-Putnam style. Every resolvent is
-// recorded as a kernel proof step, so an empty clause is a checked refutation.
-fn dp_refute(clauses [][]int) ([]kernel.ProofStep, bool) {
-	mut store := map[int][]int{}
-	for i, c in clauses {
-		norm := normalize(c)
-		if is_tautology(norm) {
-			continue
-		}
-		store[i + 1] = norm
+fn (mut s Cdcl) model() []int {
+	mut m := []int{len: s.num_vars + 1}
+	for v in 1 .. (s.num_vars + 1) {
+		m[v] = if s.assignment[v] == 1 { 1 } else { -1 }
 	}
-	mut next_id := clauses.len + 1
-	mut steps := []kernel.ProofStep{}
-	mut active := store.keys()
-	active.sort()
-	// Eliminate the variable with the fewest resolvents first: Tseitin gate
-	// variables are cheap, input variables are expensive.
-	for active.len > 0 {
-		mut pos_count := map[int]int{}
-		mut neg_count := map[int]int{}
-		for id in active {
-			for lit in store[id] {
-				if lit > 0 {
-					pos_count[lit]++
-				} else {
-					neg_count[-lit]++
-				}
-			}
-		}
-		mut all := pos_count.keys()
-		all << neg_count.keys()
-		mut best := 0
-		mut best_cost := 0
-		for cand in all {
-			mut cost := pos_count[cand] * neg_count[cand]
-			if pos_count[cand] <= 1 || neg_count[cand] <= 1 {
-				// Units and pure literals always simplify the clause set.
-				cost = -1
-			}
-			if best == 0 || cost < best_cost || (cost == best_cost && cand < best) {
-				best = cand
-				best_cost = cost
-			}
-		}
-		if best == 0 {
-			break
-		}
-		v := best
-		mut pos := []int{}
-		mut neg := []int{}
-		mut others := []int{}
-		for id in active {
-			lits := store[id]
-			if v in lits {
-				pos << id
-			} else if -v in lits {
-				neg << id
-			} else {
-				others << id
-			}
-		}
-		mut new_ids := []int{}
-		for pid in pos {
-			for nid in neg {
-				mut res := []int{}
-				for lit in store[pid] {
-					if lit != v {
-						res << lit
-					}
-				}
-				for lit in store[nid] {
-					if lit != -v {
-						res << lit
-					}
-				}
-				res = normalize(res)
-				if is_tautology(res) {
-					continue
-				}
-				new_id := next_id
-				next_id++
-				store[new_id] = res
-				steps << kernel.ProofStep{
-					id:    new_id
-					lits:  res
-					left:  pid
-					right: nid
-					pivot: v
-				}
-				if res.len == 0 {
-					return steps, true
-				}
-				if steps.len > 50_000 {
-					// Give up rather than hang: the caller reports `unknown`.
-					return steps, false
-				}
-				new_ids << new_id
-			}
-		}
-		mut next_active := []int{cap: others.len + new_ids.len}
-		next_active << others
-		next_active << new_ids
-		active = next_active.clone()
+	return m
+}
+
+pub fn solve(cnf Cnf) SolveResult {
+	mv := max_var(cnf.clauses)
+	num_vars := if mv > cnf.num_vars { mv } else { cnf.num_vars }
+	mut s := Cdcl{
+		clauses:    cnf.clauses.clone()
+		assignment: []int{len: num_vars + 1}
+		level:      []int{len: num_vars + 1}
+		reason:     []int{len: num_vars + 1}
+		trail:      []int{}
+		trail_lim:  []int{}
+		num_vars:   num_vars
+		proof:      []kernel.RupStep{}
+		conflicts:  0
 	}
-	return steps, false
+	confl := s.propagate()
+	if confl > 0 {
+		hints := s.rup_hints([]int{})
+		s.proof << kernel.RupStep{
+			id:    s.clauses.len + 1
+			lits:  []int{}
+			hints: hints
+		}
+		return SolveResult{
+			status: .unsat
+			model:  []int{}
+			proof:  s.proof
+		}
+	}
+	for {
+		mut pick := 0
+		for v in 1 .. (num_vars + 1) {
+			if s.assignment[v] == 0 {
+				pick = v
+				break
+			}
+		}
+		if pick == 0 {
+			return SolveResult{
+				status: .sat
+				model:  s.model()
+				proof:  []kernel.RupStep{}
+			}
+		}
+		s.trail_lim << s.trail.len
+		s.assign(pick, 0)
+		for {
+			c := s.propagate()
+			if c == 0 {
+				break
+			}
+			if s.trail_lim.len == 0 {
+				hints := s.rup_hints([]int{})
+				s.proof << kernel.RupStep{
+					id:    s.clauses.len + 1
+					lits:  []int{}
+					hints: hints
+				}
+				return SolveResult{
+					status: .unsat
+					model:  []int{}
+					proof:  s.proof
+				}
+			}
+			an := s.analyze(c)
+			hints := s.rup_hints(an.learned)
+			s.clauses << an.learned.clone()
+			id := s.clauses.len
+			s.proof << kernel.RupStep{
+				id:    id
+				lits:  an.learned.clone()
+				hints: hints
+			}
+			s.backtrack(an.btlevel)
+			s.assign(an.uip, id)
+			s.conflicts++
+		}
+	}
+	return SolveResult{
+		status: .unknown
+		model:  []int{}
+		proof:  []kernel.RupStep{}
+	}
 }

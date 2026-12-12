@@ -42,7 +42,7 @@ fn test_unsat_smt_roundtrip() {
 		clauses:  cnf
 	})
 	assert res.status == .unsat
-	ok := kernel.check(cnf, res.proof) or { panic('${err}') }
+	ok := kernel.check_rup(cnf, res.proof) or { panic('${err}') }
 	assert ok
 }
 
@@ -68,7 +68,7 @@ fn solve_and_check(text string) sat.SolveResult {
 		clauses:  cnf
 	})
 	if res.status == .unsat {
-		ok := kernel.check(cnf, res.proof) or { panic('unsat proof rejected: ${err}') }
+		ok := kernel.check_rup(cnf, res.proof) or { panic('unsat proof rejected: ${err}') }
 		assert ok
 	}
 	return res
@@ -85,21 +85,24 @@ fn test_bv_constants() {
 }
 
 fn test_bv_symbolic_identities() {
-	assert solve_and_check('(declare-const x (_ BitVec 2))
-(declare-const y (_ BitVec 2))
+	assert solve_and_check('(declare-const x (_ BitVec 3))
+(declare-const y (_ BitVec 3))
 (assert (not (= (bvadd x y) (bvadd y x))))
 ').status == .unsat
-	assert solve_and_check('(declare-const x (_ BitVec 2))
-(assert (not (= (bvadd x #b00) x)))
+	assert solve_and_check('(declare-const x (_ BitVec 3))
+(assert (not (= (bvadd x #b000) x)))
 ').status == .unsat
 	assert solve_and_check('(declare-const x (_ BitVec 4))
 (assert (not (= (concat ((_ extract 3 2) x) ((_ extract 1 0) x)) x)))
 ').status == .unsat
-	assert solve_and_check('(declare-const x (_ BitVec 2))
+	assert solve_and_check('(declare-const x (_ BitVec 3))
 (assert (not (bvule x x)))
 ').status == .unsat
-	assert solve_and_check('(declare-const x (_ BitVec 2))
-(assert (bvult x #b00))
+	assert solve_and_check('(declare-const x (_ BitVec 3))
+(assert (bvult x #b000))
+').status == .unsat
+	assert solve_and_check('(declare-const x (_ BitVec 3))
+(assert (not (= (bvsub x x) #b000)))
 ').status == .unsat
 }
 

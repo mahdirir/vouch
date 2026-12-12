@@ -57,10 +57,11 @@ Rules:
 
 ## Known limitations
 
-- The engine is Davis-Putnam based. It is complete but can blow up; a 50k-step
-  cap turns that into `unknown`, never into a wrong answer. A 3-bit adder
-  identity already hits the cap.
-- Next engine milestone: CDCL with RUP/LRAT certificates checked by the kernel.
+- The engine is CDCL with RUP certificates checked by the kernel. It has no
+  watched literals, VSIDS, restarts or clause deletion yet, so it is correct
+  but far from fast.
+- Next engine milestones: watched literals, then VSIDS/restarts, then LRAT
+  deletions for a bounded proof checker memory.
 - Bit-vector multiplication, arrays, quantifiers and arithmetic beyond the
   boolean/bit-vector core are not implemented yet.
 

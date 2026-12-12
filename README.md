@@ -12,7 +12,8 @@ Early scaffold (v0.0.1). The trusted kernel, the first proof-producing engine
 and the bit-vector core exist; the remaining SMT theories do not yet.
 
 - [x] Resolution-proof kernel (trusted, independent of the solver)
-- [x] DPLL model search and a Davis-Putnam refutation that emits kernel proofs
+- [x] RUP certificate checking (the LRAT core)
+- [x] CDCL engine whose learned clauses are kernel-checked RUP steps
 - [x] DIMACS CNF input; `vouch solve` / `vouch check` CLI
 - [x] SMT-LIB2 frontend for boolean formulas, with kernel-checked Tseitin encoding
 - [x] Bit-blasting and QF_BV core operators (kernel-checked; multiplication pending)

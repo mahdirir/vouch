@@ -57,7 +57,7 @@ fn solve_cnf(text string) {
 		}
 		.unsat {
 			println('unsat')
-			eprint(kernel.format_steps(res.proof))
+			eprint(kernel.format_rup_steps(res.proof))
 		}
 		.unknown {
 			println('unknown')
@@ -88,7 +88,7 @@ fn solve_smt(text string) {
 		}
 		.unsat {
 			println('unsat')
-			eprint(kernel.format_steps(res.proof))
+			eprint(kernel.format_rup_steps(res.proof))
 		}
 		.unknown {
 			println('unknown')
@@ -128,11 +128,11 @@ fn check(args []string) {
 		}
 		clauses = cnf.clauses
 	}
-	steps := kernel.parse_proof(proof_text) or {
+	steps := kernel.parse_rup_proof(proof_text) or {
 		eprintln('error: ${err}')
 		exit(1)
 	}
-	kernel.check(clauses, steps) or {
+	kernel.check_rup(clauses, steps) or {
 		eprintln('invalid: ${err}')
 		exit(1)
 	}

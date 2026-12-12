@@ -833,3 +833,154 @@ fn (mut e Encoder) blast(t Term, atom_vars map[string]int) ![]int {
 		}
 	}
 }
+
+// --- RUP certificates ------------------------------------------------------
+//
+// A RupStep claims that `lits` follows from the clauses named by `hints` by
+// unit propagation: assume the negation of `lits`, then each hinted clause
+// must be unit (assign it) or conflicting, and the last hint must conflict.
+// This is the LRAT core; every clause a CDCL solver learns is RUP.
+
+pub struct RupStep {
+pub:
+	id    int
+	lits  []int
+	hints []int
+}
+
+pub fn (s RupStep) str() string {
+	mut lits := ''
+	for i, lit in s.lits {
+		if i > 0 {
+			lits += ' '
+		}
+		lits += lit.str()
+	}
+	mut hints := ''
+	for i, h in s.hints {
+		if i > 0 {
+			hints += ' '
+		}
+		hints += h.str()
+	}
+	return '${s.id} ${lits} 0 ${hints} 0'
+}
+
+pub fn format_rup_steps(steps []RupStep) string {
+	mut out := ''
+	for s in steps {
+		out += '${s}\n'
+	}
+	return out
+}
+
+// parse_rup_proof reads lines of the form:
+//   <id> <lits...> 0 <hint ids...> 0
+// Lines starting with `#` or `c` are comments.
+pub fn parse_rup_proof(text string) ![]RupStep {
+	mut steps := []RupStep{}
+	for line_nr, raw in text.split_into_lines() {
+		line := raw.trim_space()
+		if line == '' || line.starts_with('#') || line == 'c' || line.starts_with('c ') {
+			continue
+		}
+		toks := line.split(' ').filter(it != '')
+		if toks.len < 3 {
+			return error('line ${line_nr + 1}: expected "<id> <lits...> 0 <hints...> 0"')
+		}
+		id := toks[0].int()
+		mut i := 1
+		mut lits := []int{}
+		for i < toks.len && toks[i] != '0' {
+			lits << toks[i].int()
+			i++
+		}
+		if i >= toks.len {
+			return error('line ${line_nr + 1}: missing 0 after literals')
+		}
+		i++
+		mut hints := []int{}
+		for i < toks.len && toks[i] != '0' {
+			hints << toks[i].int()
+			i++
+		}
+		if i >= toks.len {
+			return error('line ${line_nr + 1}: missing final 0')
+		}
+		steps << RupStep{
+			id:    id
+			lits:  lits
+			hints: hints
+		}
+	}
+	return steps
+}
+
+// check_rup verifies a sequence of RUP steps against `cnf`. Each step is
+// checked against the input clauses plus the steps accepted before it.
+pub fn check_rup(cnf [][]int, steps []RupStep) !bool {
+	mut clauses := map[int][]int{}
+	for i, c in cnf {
+		clauses[i + 1] = normalize(c)
+	}
+	for step in steps {
+		if step.id <= 0 {
+			return error('invalid clause id ${step.id}')
+		}
+		if step.id in clauses {
+			return error('clause id ${step.id} already exists')
+		}
+		mut assign := map[int]int{} // variable -> 1 (true) or -1 (false)
+		mut inconsistent := false
+		for lit in step.lits {
+			v := var_of(lit)
+			want := if lit > 0 { -1 } else { 1 }
+			if v in assign && assign[v] != want {
+				inconsistent = true
+				break
+			}
+			assign[v] = want
+		}
+		mut conflict := false
+		if !inconsistent {
+			for h in step.hints {
+				if h !in clauses {
+					return error('step ${step.id}: unknown hint ${h}')
+				}
+				c := clauses[h]
+				mut unassigned := 0
+				mut unit := 0
+				mut satisfied := false
+				for lit in c {
+					val := assign[var_of(lit)] or { 0 }
+					if val == 0 {
+						unassigned++
+						unit = lit
+					} else if (lit > 0 && val == 1) || (lit < 0 && val == -1) {
+						satisfied = true
+						break
+					}
+				}
+				if satisfied {
+					return error('step ${step.id}: hint ${h} is satisfied, expected unit or conflict')
+				}
+				if unassigned == 0 {
+					conflict = true
+					break
+				}
+				if unassigned > 1 {
+					return error('step ${step.id}: hint ${h} is not unit')
+				}
+				assign[var_of(unit)] = if unit > 0 { 1 } else { -1 }
+			}
+		}
+		if !conflict && !inconsistent {
+			return error('step ${step.id}: hints do not lead to a conflict')
+		}
+		clauses[step.id] = normalize(step.lits)
+		if step.lits.len == 0 {
+			return true
+		}
+	}
+	return error('proof does not derive the empty clause')
+}
