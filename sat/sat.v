@@ -98,19 +98,50 @@ pub fn parse_dimacs(text string) !Cnf {
 	}
 }
 
-// Cdcl is a conflict-driven clause-learning solver. Every learned clause is
-// recorded as a RUP step, so the kernel can check the whole refutation.
+fn lit_index(lit int) int {
+	return 2 * var_of(lit) + if lit < 0 { 1 } else { 0 }
+}
+
+fn unknown_result() SolveResult {
+	return SolveResult{
+		status: .unknown
+		model:  []int{}
+		proof:  []kernel.RupStep{}
+	}
+}
+
+// Cdcl is a conflict-driven clause-learning solver with two watched literals
+// per clause, VSIDS branching, phase saving and restarts. Every learned clause
+// is recorded as a RUP step, so the kernel can check the whole refutation.
 struct Cdcl {
 mut:
-	clauses    [][]int // index + 1 is the clause id
+	clauses    [][]int
+	watches    [][]int // lit_index(lit) -> clauses watching lit
 	assignment []int   // var -> 1 (true), -1 (false), 0 (unassigned)
 	level      []int   // var -> decision level
 	reason     []int   // var -> clause id that implied it, 0 for decisions
 	trail      []int   // assigned literals, in assignment order
 	trail_lim  []int   // trail index where each decision level starts
+	qhead      int
 	num_vars   int
 	proof      []kernel.RupStep
 	conflicts  int
+	activity   []f64
+	phase      []int // saved polarity: 1 = true, -1 = false
+	var_inc    f64
+	restart_at int
+	ok         bool
+}
+
+fn (mut s Cdcl) value(lit int) int {
+	val := s.assignment[var_of(lit)]
+	if val == 0 {
+		return 0
+	}
+	if (lit > 0 && val == 1) || (lit < 0 && val == -1) {
+		return 1
+	}
+	return -1
 }
 
 fn (mut s Cdcl) assign(lit int, reason int) {
@@ -118,46 +149,79 @@ fn (mut s Cdcl) assign(lit int, reason int) {
 	s.assignment[v] = if lit > 0 { 1 } else { -1 }
 	s.level[v] = s.trail_lim.len
 	s.reason[v] = reason
+	s.phase[v] = s.assignment[v]
 	s.trail << lit
 }
 
-// propagate performs unit propagation over all clauses and returns the id of
-// a conflicting clause, or 0. The scan is naive on purpose: correctness first.
+fn (mut s Cdcl) enqueue(lit int, reason int) bool {
+	if s.assignment[var_of(lit)] != 0 {
+		return s.value(lit) == 1
+	}
+	s.assign(lit, reason)
+	return true
+}
+
+// propagate performs watched-literal unit propagation and returns the id of
+// a conflicting clause, or 0.
 fn (mut s Cdcl) propagate() int {
-	for {
+	for s.qhead < s.trail.len {
+		p := s.trail[s.qhead]
+		s.qhead++
+		pi := lit_index(-p)
+		ws := s.watches[pi]
+		mut new_ws := []int{cap: ws.len}
 		mut confl := 0
-		mut progressed := false
-		for idx, c in s.clauses {
-			mut satisfied := false
-			mut unassigned := 0
-			mut unit := 0
-			for lit in c {
-				val := s.assignment[var_of(lit)]
-				if val == 0 {
-					unassigned++
-					unit = lit
-				} else if (lit > 0 && val == 1) || (lit < 0 && val == -1) {
-					satisfied = true
+		mut i := 0
+		for i < ws.len {
+			cid := ws[i]
+			i++
+			mut c := s.clauses[cid - 1]
+			if c[0] == -p {
+				tmp := c[0]
+				c[0] = c[1]
+				c[1] = tmp
+			}
+			if c[1] != -p {
+				// stale watch entry
+				s.clauses[cid - 1] = c
+				continue
+			}
+			first := c[0]
+			if s.value(first) == 1 {
+				new_ws << cid
+				s.clauses[cid - 1] = c
+				continue
+			}
+			mut moved := false
+			for k in 2 .. c.len {
+				if s.value(c[k]) != -1 {
+					c[1] = c[k]
+					c[k] = -p
+					s.watches[lit_index(c[1])] << cid
+					s.clauses[cid - 1] = c
+					moved = true
 					break
 				}
 			}
-			if satisfied {
+			if moved {
 				continue
 			}
-			if unassigned == 0 {
-				confl = idx + 1
+			new_ws << cid
+			s.clauses[cid - 1] = c
+			if s.value(first) == -1 {
+				confl = cid
 				break
 			}
-			if unassigned == 1 {
-				s.assign(unit, idx + 1)
-				progressed = true
-			}
+			s.assign(first, cid)
 		}
+		for i < ws.len {
+			new_ws << ws[i]
+			i++
+		}
+		s.watches[pi] = new_ws
 		if confl > 0 {
+			s.qhead = s.trail.len
 			return confl
-		}
-		if !progressed {
-			return 0
 		}
 	}
 	return 0
@@ -184,6 +248,16 @@ struct Analysis {
 	uip     int
 }
 
+fn (mut s Cdcl) bump(v int) {
+	s.activity[v] += s.var_inc
+	if s.activity[v] > 1e100 {
+		for i in 0 .. s.activity.len {
+			s.activity[i] /= 1e100
+		}
+		s.var_inc /= 1e100
+	}
+}
+
 // analyze performs first-UIP conflict analysis: resolve the conflict clause
 // with the reasons of the latest assigned literals until one literal from the
 // current level remains (the UIP). That literal is the asserting one.
@@ -200,6 +274,7 @@ fn (mut s Cdcl) analyze(confl int) Analysis {
 			continue
 		}
 		seen[v] = true
+		s.bump(v)
 		if s.level[v] == cur_level {
 			counter++
 		} else {
@@ -227,6 +302,7 @@ fn (mut s Cdcl) analyze(confl int) Analysis {
 				continue
 			}
 			seen[v] = true
+			s.bump(v)
 			if s.level[v] == cur_level {
 				counter++
 			} else {
@@ -267,13 +343,14 @@ fn (mut s Cdcl) backtrack(level int) {
 	}
 	s.trail = s.trail[..start]
 	s.trail_lim = s.trail_lim[..level]
+	s.qhead = s.trail.len
 }
 
 // rup_hints replays unit propagation under the negation of `learned` over the
 // current clause database and records the clauses used, ending with a conflict.
 // The kernel checks this sequence independently, so the hints need not be
 // pretty, only valid.
-fn (mut s Cdcl) rup_hints(learned []int) []int {
+fn (mut s Cdcl) rup_hints(learned []int) ?[]int {
 	mut assign := map[int]int{}
 	for lit in learned {
 		assign[var_of(lit)] = if lit > 0 { -1 } else { 1 }
@@ -310,12 +387,56 @@ fn (mut s Cdcl) rup_hints(learned []int) []int {
 			}
 		}
 		if chosen == 0 {
-			return hints
+			return none
 		}
 		hints << chosen
 		assign[var_of(unit)] = if unit > 0 { 1 } else { -1 }
 	}
 	return hints
+}
+
+fn (mut s Cdcl) add_learned(c []int) int {
+	s.clauses << c.clone()
+	id := s.clauses.len
+	if c.len >= 2 {
+		s.watches[lit_index(c[0])] << id
+		s.watches[lit_index(c[1])] << id
+	}
+	return id
+}
+
+fn (mut s Cdcl) pick_branch() int {
+	mut best := 0
+	mut best_act := -1.0
+	for v in 1 .. (s.num_vars + 1) {
+		if s.assignment[v] != 0 {
+			continue
+		}
+		if s.activity[v] > best_act {
+			best_act = s.activity[v]
+			best = v
+		}
+	}
+	if best == 0 {
+		return 0
+	}
+	return if s.phase[best] == -1 { -best } else { best }
+}
+
+fn (mut s Cdcl) verify_model() bool {
+	for c in s.clauses {
+		mut satisfied := false
+		for lit in c {
+			if s.value(lit) == 1 {
+				satisfied = true
+				break
+			}
+		}
+		if !satisfied {
+			return false
+		}
+	}
+	return true
 }
 
 fn (mut s Cdcl) model() []int {
@@ -326,28 +447,53 @@ fn (mut s Cdcl) model() []int {
 	return m
 }
 
+fn (mut s Cdcl) emit_empty(hints []int) {
+	s.proof << kernel.RupStep{
+		id:    s.clauses.len + 1
+		lits:  []int{}
+		hints: hints
+	}
+}
+
 pub fn solve(cnf Cnf) SolveResult {
 	mv := max_var(cnf.clauses)
 	num_vars := if mv > cnf.num_vars { mv } else { cnf.num_vars }
 	mut s := Cdcl{
-		clauses:    cnf.clauses.clone()
+		clauses:    [][]int{}
+		watches:    [][]int{len: 2 * (num_vars + 1)}
 		assignment: []int{len: num_vars + 1}
 		level:      []int{len: num_vars + 1}
 		reason:     []int{len: num_vars + 1}
 		trail:      []int{}
 		trail_lim:  []int{}
+		qhead:      0
 		num_vars:   num_vars
 		proof:      []kernel.RupStep{}
 		conflicts:  0
+		activity:   []f64{len: num_vars + 1}
+		phase:      []int{len: num_vars + 1}
+		var_inc:    1.0
+		restart_at: 100
+		ok:         true
 	}
-	confl := s.propagate()
-	if confl > 0 {
-		hints := s.rup_hints([]int{})
-		s.proof << kernel.RupStep{
-			id:    s.clauses.len + 1
-			lits:  []int{}
-			hints: hints
+	for c in cnf.clauses {
+		norm := normalize(c)
+		s.clauses << norm
+		id := s.clauses.len
+		if norm.len == 0 {
+			s.ok = false
+		} else if norm.len == 1 {
+			if !s.enqueue(norm[0], id) {
+				s.ok = false
+			}
+		} else {
+			s.watches[lit_index(norm[0])] << id
+			s.watches[lit_index(norm[1])] << id
 		}
+	}
+	if !s.ok {
+		hints := s.rup_hints([]int{}) or { return unknown_result() }
+		s.emit_empty(hints)
 		return SolveResult{
 			status: .unsat
 			model:  []int{}
@@ -355,34 +501,12 @@ pub fn solve(cnf Cnf) SolveResult {
 		}
 	}
 	for {
-		mut pick := 0
-		for v in 1 .. (num_vars + 1) {
-			if s.assignment[v] == 0 {
-				pick = v
-				break
-			}
-		}
-		if pick == 0 {
-			return SolveResult{
-				status: .sat
-				model:  s.model()
-				proof:  []kernel.RupStep{}
-			}
-		}
-		s.trail_lim << s.trail.len
-		s.assign(pick, 0)
-		for {
-			c := s.propagate()
-			if c == 0 {
-				break
-			}
+		c := s.propagate()
+		if c > 0 {
+			s.conflicts++
 			if s.trail_lim.len == 0 {
-				hints := s.rup_hints([]int{})
-				s.proof << kernel.RupStep{
-					id:    s.clauses.len + 1
-					lits:  []int{}
-					hints: hints
-				}
+				hints := s.rup_hints([]int{}) or { return unknown_result() }
+				s.emit_empty(hints)
 				return SolveResult{
 					status: .unsat
 					model:  []int{}
@@ -390,22 +514,37 @@ pub fn solve(cnf Cnf) SolveResult {
 				}
 			}
 			an := s.analyze(c)
-			hints := s.rup_hints(an.learned)
-			s.clauses << an.learned.clone()
-			id := s.clauses.len
+			s.backtrack(an.btlevel)
+			hints := s.rup_hints(an.learned) or { return unknown_result() }
+			id := s.add_learned(an.learned)
 			s.proof << kernel.RupStep{
 				id:    id
 				lits:  an.learned.clone()
 				hints: hints
 			}
-			s.backtrack(an.btlevel)
-			s.assign(an.uip, id)
-			s.conflicts++
+			if !s.enqueue(an.uip, id) {
+				return unknown_result()
+			}
+			s.var_inc *= 1.0 / 0.95
+			if s.conflicts >= s.restart_at {
+				s.backtrack(0)
+				s.restart_at = s.conflicts + 100
+			}
+		} else {
+			lit := s.pick_branch()
+			if lit == 0 {
+				if s.verify_model() {
+					return SolveResult{
+						status: .sat
+						model:  s.model()
+						proof:  []kernel.RupStep{}
+					}
+				}
+				return unknown_result()
+			}
+			s.trail_lim << s.trail.len
+			s.enqueue(lit, 0)
 		}
 	}
-	return SolveResult{
-		status: .unknown
-		model:  []int{}
-		proof:  []kernel.RupStep{}
-	}
+	return unknown_result()
 }

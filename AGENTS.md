@@ -30,8 +30,7 @@ the kernel vouches.
 
 - kernel/ - trusted checker, certificate format, term language and Tseitin encoding.
 - frontend/ - SMT-LIB2 parsing, translated into kernel terms.
-- sat/ - untrusted engine: DPLL search, Davis-Putnam proof-producing refutation,
-  DIMACS parsing.
+- sat/ - untrusted engine: CDCL search with RUP proof logging, DIMACS parsing.
 - cmd/vouch/ - CLI.
 
 ## Style
