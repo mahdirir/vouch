@@ -61,6 +61,16 @@ pub enum TermKind {
 	int_neg
 	int_le
 	int_lt
+	bv_shl
+	bv_lshr
+	bv_ashr
+	bv_slt
+	bv_sle
+	bv_zext
+	bv_sext
+	bv_repeat
+	bv_rotl
+	bv_rotr
 }
 
 pub struct Term {
@@ -291,11 +301,104 @@ pub fn bv_ite(c Term, a Term, b Term) Term {
 	}
 }
 
+pub fn bv_shl(a Term, b Term) Term {
+	return Term{
+		kind:  .bv_shl
+		name:  ''
+		args:  [a, b]
+		width: a.width
+	}
+}
+
+pub fn bv_lshr(a Term, b Term) Term {
+	return Term{
+		kind:  .bv_lshr
+		name:  ''
+		args:  [a, b]
+		width: a.width
+	}
+}
+
+pub fn bv_ashr(a Term, b Term) Term {
+	return Term{
+		kind:  .bv_ashr
+		name:  ''
+		args:  [a, b]
+		width: a.width
+	}
+}
+
+pub fn bv_slt(a Term, b Term) Term {
+	return Term{
+		kind: .bv_slt
+		name: ''
+		args: [a, b]
+	}
+}
+
+pub fn bv_sle(a Term, b Term) Term {
+	return Term{
+		kind: .bv_sle
+		name: ''
+		args: [a, b]
+	}
+}
+
+pub fn bv_zero_extend(a Term, n int) Term {
+	return Term{
+		kind:  .bv_zext
+		name:  ''
+		args:  [a]
+		width: a.width + n
+		value: n
+	}
+}
+
+pub fn bv_sign_extend(a Term, n int) Term {
+	return Term{
+		kind:  .bv_sext
+		name:  ''
+		args:  [a]
+		width: a.width + n
+		value: n
+	}
+}
+
+pub fn bv_repeat(a Term, n int) Term {
+	return Term{
+		kind:  .bv_repeat
+		name:  ''
+		args:  [a]
+		width: a.width * n
+		value: n
+	}
+}
+
+pub fn bv_rotate_left(a Term, n int) Term {
+	return Term{
+		kind:  .bv_rotl
+		name:  ''
+		args:  [a]
+		width: a.width
+		value: n
+	}
+}
+
+pub fn bv_rotate_right(a Term, n int) Term {
+	return Term{
+		kind:  .bv_rotr
+		name:  ''
+		args:  [a]
+		width: a.width
+		value: n
+	}
+}
+
 // is_bool reports whether `t` denotes a boolean (as opposed to a bit-vector).
 pub fn is_bool(t Term) bool {
 	match t.kind {
 		.atom, .const_true, .const_false, .neg, .conj, .disj, .implies, .iff, .ite, .bv_eq,
-		.bv_ult, .bv_ule, .int_le, .int_lt {
+		.bv_ult, .bv_ule, .bv_slt, .bv_sle, .int_le, .int_lt {
 			return true
 		}
 		else {
@@ -460,6 +563,22 @@ fn (mut e Encoder) enc(t Term, atom_vars map[string]int) !int {
 			}
 			return atom_vars[key]
 		}
+		.bv_slt {
+			a := e.blast(t.args[0], atom_vars)!
+			b := e.blast(t.args[1], atom_vars)!
+			if a.len != b.len {
+				return error('bit-vector width mismatch in bvslt')
+			}
+			return e.slt_bits(a, b)
+		}
+		.bv_sle {
+			a := e.blast(t.args[0], atom_vars)!
+			b := e.blast(t.args[1], atom_vars)!
+			if a.len != b.len {
+				return error('bit-vector width mismatch in bvsle')
+			}
+			return -e.slt_bits(b, a)
+		}
 		else {
 			return error('expected a boolean term, got a bit-vector term')
 		}
@@ -591,6 +710,45 @@ fn (mut e Encoder) mul_bits(a []int, b []int) []int {
 	return acc
 }
 
+// shift_bits is a barrel shifter: one mux stage per bit of the shift amount.
+fn (mut e Encoder) shift_bits(a []int, amt []int, kind TermKind) []int {
+	n := a.len
+	sign := a[n - 1]
+	mut cur := a.clone()
+	for i in 0 .. amt.len {
+		step := 1 << i
+		mut next := []int{len: n}
+		for j in 0 .. n {
+			mut shifted := 0
+			match kind {
+				.bv_shl {
+					shifted = if j >= step { cur[j - step] } else { -e.true_bit() }
+				}
+				.bv_lshr {
+					shifted = if j + step < n { cur[j + step] } else { -e.true_bit() }
+				}
+				else {
+					shifted = if j + step < n { cur[j + step] } else { sign }
+				}
+			}
+			next[j] = e.mux(amt[i], shifted, cur[j])
+		}
+		cur = next.clone()
+	}
+	return cur
+}
+
+// slt_bits is signed a < b: flip the sign bits, then compare unsigned.
+fn (mut e Encoder) slt_bits(a []int, b []int) int {
+	n := a.len
+	one := e.true_bit()
+	mut ca := a.clone()
+	mut cb := b.clone()
+	ca[n - 1] = e.xor2(a[n - 1], one)
+	cb[n - 1] = e.xor2(b[n - 1], one)
+	return e.ult_bits(ca, cb)
+}
+
 fn (mut e Encoder) neg_bits(a []int) []int {
 	mut out := []int{cap: a.len}
 	mut carry := e.true_bit()
@@ -713,6 +871,62 @@ fn (mut e Encoder) blast(t Term, atom_vars map[string]int) ![]int {
 				return error('bit-vector width mismatch in multiplication')
 			}
 			return e.mul_bits(a, b)
+		}
+		.bv_shl, .bv_lshr, .bv_ashr {
+			a := e.blast(t.args[0], atom_vars)!
+			amt := e.blast(t.args[1], atom_vars)!
+			if a.len != amt.len {
+				return error('bit-vector width mismatch in shift')
+			}
+			return e.shift_bits(a, amt, t.kind)
+		}
+		.bv_zext {
+			a := e.blast(t.args[0], atom_vars)!
+			if t.value < 0 {
+				return error('negative zero_extend')
+			}
+			false_lit := -e.true_bit()
+			mut out := a.clone()
+			for _ in 0 .. t.value {
+				out << false_lit
+			}
+			return out
+		}
+		.bv_sext {
+			a := e.blast(t.args[0], atom_vars)!
+			if t.value < 0 {
+				return error('negative sign_extend')
+			}
+			sign := a[a.len - 1]
+			mut out := a.clone()
+			for _ in 0 .. t.value {
+				out << sign
+			}
+			return out
+		}
+		.bv_repeat {
+			a := e.blast(t.args[0], atom_vars)!
+			if t.value <= 0 {
+				return error('repeat count must be positive')
+			}
+			mut out := []int{cap: a.len * t.value}
+			for _ in 0 .. t.value {
+				for x in a {
+					out << x
+				}
+			}
+			return out
+		}
+		.bv_rotl, .bv_rotr {
+			a := e.blast(t.args[0], atom_vars)!
+			n := a.len
+			k := t.value % n
+			mut out := []int{cap: n}
+			for j in 0 .. n {
+				idx := if t.kind == .bv_rotl { (j - k + n) % n } else { (j + k) % n }
+				out << a[idx]
+			}
+			return out
 		}
 		.bv_concat {
 			hi := e.blast(t.args[0], atom_vars)!

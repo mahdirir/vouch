@@ -16,7 +16,7 @@ and the bit-vector core exist; the remaining SMT theories do not yet.
 - [x] CDCL engine whose learned clauses are kernel-checked RUP steps
 - [x] DIMACS CNF input; `vouch solve` / `vouch check` CLI
 - [x] SMT-LIB2 frontend for boolean formulas, with kernel-checked Tseitin encoding
-- [x] Bit-blasting and QF_BV core operators (kernel-checked, including multiplication)
+- [x] Bit-blasting and QF_BV core operators (kernel-checked: arithmetic, shifts, signed comparisons, extend/repeat/rotate)
 - [x] Integer arithmetic with kernel-checked Farkas lemmas: difference logic decided exactly, general linear arithmetic by Fourier-Motzkin (may answer `unknown`)
 - [ ] V API and V program verification
 

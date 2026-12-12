@@ -351,6 +351,22 @@ fn term_of(s Sexp, ctx TermCtx) !kernel.Term {
 				return kernel.bv_extract(arg, hi, lo)
 			}
 		}
+		if head.items.len == 3 && s.items.len == 2 {
+			op0 := atom_name(head.items[0])!
+			op1 := atom_name(head.items[1])!
+			if op0 == '_'
+				&& op1 in ['zero_extend', 'sign_extend', 'repeat', 'rotate_left', 'rotate_right'] {
+				n := atom_name(head.items[2])!.int()
+				arg := term_of(s.items[1], ctx)!
+				match op1 {
+					'zero_extend' { return kernel.bv_zero_extend(arg, n) }
+					'sign_extend' { return kernel.bv_sign_extend(arg, n) }
+					'repeat' { return kernel.bv_repeat(arg, n) }
+					'rotate_left' { return kernel.bv_rotate_left(arg, n) }
+					else { return kernel.bv_rotate_right(arg, n) }
+				}
+			}
+		}
 		return error('unsupported term head')
 	}
 	op := atom_name(s.items[0])!
@@ -533,8 +549,8 @@ fn term_of(s Sexp, ctx TermCtx) !kernel.Term {
 			}
 			return kernel.bv_neg(args[0])
 		}
-		'bvand', 'bvor', 'bvxor', 'bvadd', 'bvsub', 'bvmul', 'concat', 'bvult', 'bvule', 'bvugt',
-		'bvuge' {
+		'bvand', 'bvor', 'bvxor', 'bvadd', 'bvsub', 'bvmul', 'bvshl', 'bvlshr', 'bvashr',
+		'bvslt', 'bvsle', 'bvsgt', 'bvsge', 'concat', 'bvult', 'bvule', 'bvugt', 'bvuge' {
 			if args.len != 2 {
 				return error('${op} expects 2 arguments')
 			}
@@ -545,6 +561,13 @@ fn term_of(s Sexp, ctx TermCtx) !kernel.Term {
 				'bvadd' { return kernel.bv_add(args[0], args[1]) }
 				'bvsub' { return kernel.bv_sub(args[0], args[1]) }
 				'bvmul' { return kernel.bv_mul(args[0], args[1]) }
+				'bvshl' { return kernel.bv_shl(args[0], args[1]) }
+				'bvlshr' { return kernel.bv_lshr(args[0], args[1]) }
+				'bvashr' { return kernel.bv_ashr(args[0], args[1]) }
+				'bvslt' { return kernel.bv_slt(args[0], args[1]) }
+				'bvsle' { return kernel.bv_sle(args[0], args[1]) }
+				'bvsgt' { return kernel.bv_slt(args[1], args[0]) }
+				'bvsge' { return kernel.bv_sle(args[1], args[0]) }
 				'concat' { return kernel.bv_concat(args[0], args[1]) }
 				'bvult' { return kernel.bv_ult(args[0], args[1]) }
 				'bvule' { return kernel.bv_ule(args[0], args[1]) }

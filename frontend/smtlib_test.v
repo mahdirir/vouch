@@ -147,6 +147,31 @@ fn test_bv_mul() {
 ').status == .unsat
 }
 
+fn test_bv_shifts() {
+	assert solve_and_check('(assert (= (bvshl #b0011 #b0001) #b0110))').status == .sat
+	assert solve_and_check('(assert (not (= (bvshl #b0011 #b0001) #b0110)))').status == .unsat
+	assert solve_and_check('(assert (= (bvlshr #b1000 #b0001) #b0100))').status == .sat
+	assert solve_and_check('(assert (= (bvashr #b1000 #b0001) #b1100))').status == .sat
+	assert solve_and_check('(assert (= (bvashr #b0100 #b0001) #b0010))').status == .sat
+	assert solve_and_check('(assert (not (= (bvashr #b1000 #b0001) #b1100)))').status == .unsat
+}
+
+fn test_bv_signed_compare() {
+	assert solve_and_check('(assert (bvslt #b1000 #b0000))').status == .sat
+	assert solve_and_check('(assert (not (bvslt #b1000 #b0000)))').status == .unsat
+	assert solve_and_check('(assert (bvsle #b0000 #b0000))').status == .sat
+	assert solve_and_check('(assert (not (bvsle #b0000 #b0000)))').status == .unsat
+}
+
+fn test_bv_indexed_ops() {
+	assert solve_and_check('(assert (= ((_ zero_extend 2) #b10) #b0010))').status == .sat
+	assert solve_and_check('(assert (= ((_ sign_extend 2) #b10) #b1110))').status == .sat
+	assert solve_and_check('(assert (= ((_ repeat 2) #b10) #b1010))').status == .sat
+	assert solve_and_check('(assert (= ((_ rotate_left 1) #b1001) #b0011))').status == .sat
+	assert solve_and_check('(assert (= ((_ rotate_right 1) #b1001) #b1100))').status == .sat
+	assert solve_and_check('(assert (not (= ((_ rotate_left 1) #b1001) #b0011)))').status == .unsat
+}
+
 fn test_parse_let_and_define_fun() {
 	script := parse_script('(declare-const p Bool)
 (define-fun both ((a Bool) (b Bool)) Bool (and a b))
