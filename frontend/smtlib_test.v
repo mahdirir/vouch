@@ -189,6 +189,17 @@ fn test_bv_variable_rotate() {
 ').status == .unsat
 }
 
+fn test_wide_bv_constants() {
+	// 68-bit constants go through the explicit bit list.
+	assert solve_and_check('(assert (= ((_ zero_extend 64) #x1) #x00000000000000001))').status == .sat
+	assert solve_and_check('(assert (not (= ((_ zero_extend 64) #x1) #x00000000000000001)))').status == .unsat
+	// zero extension keeps the low digits and moves the high ones
+	assert solve_and_check('(assert (= ((_ zero_extend 4) #xF) #x0F))').status == .sat
+	assert solve_and_check('(assert (= ((_ zero_extend 4) #xF) #xF0))').status == .unsat
+	assert solve_and_check('(assert (= (bvadd #x00000000000000001 #x00000000000000001) #x00000000000000002))').status == .sat
+	assert solve_and_check('(assert (not (= #xfffffffffffffffff #xFFFFFFFFFFFFFFFFF)))').status == .unsat
+}
+
 fn test_bv_signed_compare() {
 	assert solve_and_check('(assert (bvslt #b1000 #b0000))').status == .sat
 	assert solve_and_check('(assert (not (bvslt #b1000 #b0000)))').status == .unsat

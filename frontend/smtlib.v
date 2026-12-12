@@ -304,23 +304,24 @@ fn is_numeral(text string) bool {
 }
 
 fn bv_binary(text string) !kernel.Term {
-	mut value := u64(0)
-	for i in 2 .. text.len {
-		c := text[i..i + 1]
-		value = value << 1
+	mut bits := []int{cap: text.len - 2}
+	for k in 0 .. text.len - 2 {
+		c := text[text.len - 1 - k..text.len - k]
 		if c == '1' {
-			value++
-		} else if c != '0' {
+			bits << 1
+		} else if c == '0' {
+			bits << 0
+		} else {
 			return error('invalid binary literal `${text}`')
 		}
 	}
-	return kernel.bv_const(int(value), text.len - 2)
+	return kernel.bv_const_bits(bits)
 }
 
 fn bv_hex(text string) !kernel.Term {
-	mut value := u64(0)
-	for i in 2 .. text.len {
-		c := text[i..i + 1]
+	mut bits := []int{cap: (text.len - 2) * 4}
+	for k in 0 .. text.len - 2 {
+		c := text[text.len - 1 - k..text.len - k]
 		digit := match c {
 			'0', '1', '2', '3', '4', '5', '6', '7', '8', '9' { c.int() }
 			'a', 'A' { 10 }
@@ -333,9 +334,11 @@ fn bv_hex(text string) !kernel.Term {
 				return error('invalid hex literal `${text}`')
 			}
 		}
-		value = (value << 4) | u64(digit)
+		for b in 0 .. 4 {
+			bits << ((digit >> b) & 1)
+		}
 	}
-	return kernel.bv_const(int(value), (text.len - 2) * 4)
+	return kernel.bv_const_bits(bits)
 }
 
 // eq_term builds the equality of two terms according to their sort.

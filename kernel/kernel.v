@@ -91,6 +91,7 @@ pub:
 	value int
 	hi    int
 	lo    int
+	bits  []int = [] // explicit bits (LSB first) for wide bit-vector constants
 }
 
 pub fn atom(name string) Term {
@@ -181,6 +182,16 @@ pub fn bv_const(value int, width int) Term {
 		args:  []Term{}
 		width: width
 		value: value
+	}
+}
+
+pub fn bv_const_bits(bits []int) Term {
+	return Term{
+		kind:  .bv_const
+		name:  ''
+		args:  []Term{}
+		width: bits.len
+		bits:  bits
 	}
 }
 
@@ -471,17 +482,9 @@ pub fn is_uf(t Term) bool {
 
 // uf_key is the canonical structure key of an uninterpreted term.
 pub fn uf_key(t Term) string {
-	if t.kind != .uf_app {
-		return '?${int(t.kind)}:${t.name}:${t.width}'
-	}
-	mut inner := ''
-	for i, a in t.args {
-		if i > 0 {
-			inner += ','
-		}
-		inner += uf_key(a)
-	}
-	return '${t.name}(${inner})'
+	// The full structural key: distinct terms must never share a key, since
+	// congruence closure unions terms by it.
+	return term_key(t)
 }
 
 // uf_eq_key is order-independent, since equality is symmetric.
@@ -988,10 +991,20 @@ fn (mut e Encoder) blast(t Term, atom_vars map[string]int) ![]int {
 			if t.width <= 0 {
 				return error('bit-vector constant has non-positive width')
 			}
-			if t.width > 63 {
-				return error('bit-vector constants wider than 63 bits are not supported yet')
-			}
 			one := e.true_bit()
+			if t.bits.len > 0 {
+				if t.bits.len != t.width {
+					return error('bit-vector constant has the wrong number of bits')
+				}
+				mut out := []int{cap: t.width}
+				for bit in t.bits {
+					out << if bit == 1 { one } else { -one }
+				}
+				return out
+			}
+			if t.width > 63 {
+				return error('bit-vector constants wider than 63 bits need an explicit bit list')
+			}
 			mut bits := []int{cap: t.width}
 			for i in 0 .. t.width {
 				bits << if ((t.value >> i) & 1) == 1 { one } else { -one }
@@ -2115,7 +2128,11 @@ pub fn term_key(t Term) string {
 	for a in t.args {
 		args += ';' + term_key(a)
 	}
-	return '${int(t.kind)}:${t.name}:${t.width}:${t.value}:${t.hi}:${t.lo}${args}'
+	mut bits := ''
+	for b in t.bits {
+		bits += '${b},'
+	}
+	return '${int(t.kind)}:${t.name}:${t.width}:${t.value}:${t.hi}:${t.lo}:${bits}${args}'
 }
 
 fn collect_term(t Term, mut out []Term, mut seen map[string]bool) {
