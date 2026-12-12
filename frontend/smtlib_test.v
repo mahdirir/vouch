@@ -193,6 +193,26 @@ fn test_bv_udiv_symbolic() {
 ').status == .unsat
 }
 
+fn test_bv_signed_div() {
+	assert solve_and_check('(assert (= (bvsdiv #b1010 #b0010) #b1101))').status == .sat
+	assert solve_and_check('(assert (not (= (bvsdiv #b1010 #b0010) #b1101)))').status == .unsat
+	assert solve_and_check('(assert (= (bvsrem #b1001 #b0010) #b1111))').status == .sat
+	assert solve_and_check('(assert (= (bvsmod #b1001 #b0010) #b0001))').status == .sat
+	// Edge cases from the SMT-LIB definitions.
+	assert solve_and_check('(assert (= (bvsdiv #b1001 #b0000) #b0001))').status == .sat
+	assert solve_and_check('(assert (= (bvsrem #b1001 #b0000) #b1001))').status == .sat
+	assert solve_and_check('(assert (= (bvsmod #b1001 #b0000) #b1001))').status == .sat
+}
+
+fn test_bv_signed_div_symbolic() {
+	assert solve_and_check('(declare-const x (_ BitVec 3))
+(assert (not (= (bvsdiv x #b001) x)))
+').status == .unsat
+	assert solve_and_check('(declare-const x (_ BitVec 3))
+(assert (not (= (bvsrem x #b001) #b000)))
+').status == .unsat
+}
+
 fn test_parse_let_and_define_fun() {
 	script := parse_script('(declare-const p Bool)
 (define-fun both ((a Bool) (b Bool)) Bool (and a b))

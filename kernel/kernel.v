@@ -73,6 +73,9 @@ pub enum TermKind {
 	bv_rotr
 	bv_udiv
 	bv_urem
+	bv_sdiv
+	bv_srem
+	bv_smod
 }
 
 pub struct Term {
@@ -408,6 +411,33 @@ pub fn bv_udiv(a Term, b Term) Term {
 pub fn bv_urem(a Term, b Term) Term {
 	return Term{
 		kind:  .bv_urem
+		name:  ''
+		args:  [a, b]
+		width: a.width
+	}
+}
+
+pub fn bv_sdiv(a Term, b Term) Term {
+	return Term{
+		kind:  .bv_sdiv
+		name:  ''
+		args:  [a, b]
+		width: a.width
+	}
+}
+
+pub fn bv_srem(a Term, b Term) Term {
+	return Term{
+		kind:  .bv_srem
+		name:  ''
+		args:  [a, b]
+		width: a.width
+	}
+}
+
+pub fn bv_smod(a Term, b Term) Term {
+	return Term{
+		kind:  .bv_smod
 		name:  ''
 		args:  [a, b]
 		width: a.width
@@ -808,6 +838,16 @@ fn (mut e Encoder) udiv_bits(a []int, b []int) ([]int, []int) {
 	return quot, rem[..n]
 }
 
+// cond_neg returns -a when `sign` is true, and a otherwise.
+fn (mut e Encoder) cond_neg(a []int, sign int) []int {
+	negated := e.neg_bits(a)
+	mut out := []int{cap: a.len}
+	for i in 0 .. a.len {
+		out << e.mux(sign, negated[i], a[i])
+	}
+	return out
+}
+
 fn (mut e Encoder) neg_bits(a []int) []int {
 	mut out := []int{cap: a.len}
 	mut carry := e.true_bit()
@@ -995,6 +1035,47 @@ fn (mut e Encoder) blast(t Term, atom_vars map[string]int) ![]int {
 			}
 			q, r := e.udiv_bits(a, b)
 			return if t.kind == .bv_udiv { q } else { r }
+		}
+		.bv_sdiv, .bv_srem, .bv_smod {
+			a := e.blast(t.args[0], atom_vars)!
+			b := e.blast(t.args[1], atom_vars)!
+			if a.len != b.len {
+				return error('bit-vector width mismatch in signed division')
+			}
+			sign_a := a[a.len - 1]
+			sign_b := b[b.len - 1]
+			aa := e.cond_neg(a, sign_a)
+			bb := e.cond_neg(b, sign_b)
+			q, r := e.udiv_bits(aa, bb)
+			nq := e.neg_bits(q)
+			nr := e.neg_bits(r)
+			qsign := e.xor2(sign_a, sign_b)
+			mut qs := []int{cap: q.len}
+			mut rs := []int{cap: r.len}
+			for i in 0 .. q.len {
+				qs << e.mux(qsign, nq[i], q[i])
+				rs << e.mux(sign_a, nr[i], r[i])
+			}
+			if t.kind == .bv_sdiv {
+				return qs
+			}
+			if t.kind == .bv_srem {
+				return rs
+			}
+			// bvsmod, exactly as the SMT-LIB definition:
+			// if signs are equal then srem
+			// else if s < 0 then srem + t
+			// else srem + t as well (only the sign of srem differs)
+			false_lit := -e.true_bit()
+			same := -e.xor2(sign_a, sign_b)
+			mut base := []int{cap: a.len}
+			mut addend := []int{cap: a.len}
+			for i in 0 .. a.len {
+				base << e.mux(sign_a, nr[i], r[i])
+				addend << e.mux(same, false_lit, b[i])
+			}
+			sum, _ := e.add_bits(base, addend, false_lit)
+			return sum
 		}
 		.bv_concat {
 			hi := e.blast(t.args[0], atom_vars)!
