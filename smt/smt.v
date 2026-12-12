@@ -4,7 +4,7 @@ import vouch.frontend
 import vouch.kernel
 import vouch.sat
 
-// SmtOutcome is the result of solving an SMT-LIB2 script.
+// SmtOutcome is the result of solving one query.
 pub struct SmtOutcome {
 pub:
 	status sat.Status
@@ -60,16 +60,13 @@ fn unknown_outcome(decls []frontend.Decl, vars map[string]int) SmtOutcome {
 	}
 }
 
-// solve parses an SMT-LIB2 script, encodes it through the kernel and solves
-// it. Boolean models that are inconsistent with the arithmetic theory get a
-// Farkas lemma that the kernel checks; an undecidable theory check yields
-// unknown.
-pub fn solve(text string) !SmtOutcome {
-	script := frontend.parse_script(text)!
-	vars := script.atom_vars()!
-	clauses := kernel.encode(script.assertions, vars)!
-	atoms := kernel.theory_atoms(script.assertions, vars)!
-	eqs := kernel.theory_eqs(script.assertions, vars)!
+// solve_query encodes one assertion set through the kernel and solves it.
+// Boolean models that are inconsistent with the theories get lemmas the
+// kernel checks; an undecidable theory check yields unknown.
+fn solve_query(assertions []kernel.Term, vars map[string]int, decls []frontend.Decl) !SmtOutcome {
+	clauses := kernel.encode(assertions, vars)!
+	atoms := kernel.theory_atoms(assertions, vars)!
+	eqs := kernel.theory_eqs(assertions, vars)!
 	mut cnf := clauses.clone()
 	mut steps := []kernel.ProofStep{}
 	for {
@@ -86,7 +83,7 @@ pub fn solve(text string) !SmtOutcome {
 					status: .unsat
 					model:  []int{}
 					proof:  steps
-					decls:  script.decls
+					decls:  decls
 					vars:   vars
 					ints:   map[string]int{}
 				}
@@ -116,31 +113,53 @@ pub fn solve(text string) !SmtOutcome {
 							status: .sat
 							model:  res.model
 							proof:  []kernel.ProofStep{}
-							decls:  script.decls
+							decls:  decls
 							vars:   vars
 							ints:   tres.ints
 						}
 					}
 					.undecided {
-						return unknown_outcome(script.decls, vars)
+						return unknown_outcome(decls, vars)
 					}
 				}
 			}
 			.unknown {
-				return unknown_outcome(script.decls, vars)
+				return unknown_outcome(decls, vars)
 			}
 		}
 	}
-	return unknown_outcome(script.decls, vars)
+	return unknown_outcome(decls, vars)
 }
 
-// check_proof re-encodes the script and checks a mixed RUP + Farkas proof.
-pub fn check_proof(text string, proof_text string) !bool {
+// solve solves the first query of the script.
+pub fn solve(text string) !SmtOutcome {
+	all := solve_all(text)!
+	return all[0]
+}
+
+// solve_all solves every query of the script, one per check-sat.
+pub fn solve_all(text string) ![]SmtOutcome {
 	script := frontend.parse_script(text)!
 	vars := script.atom_vars()!
-	clauses := kernel.encode(script.assertions, vars)!
-	atoms := kernel.theory_atoms(script.assertions, vars)!
-	eqs := kernel.theory_eqs(script.assertions, vars)!
+	mut outcomes := []SmtOutcome{cap: script.queries.len}
+	for assertions in script.queries {
+		outcomes << solve_query(assertions, vars, script.decls)!
+	}
+	return outcomes
+}
+
+// check_proof re-encodes the script and checks a mixed RUP + theory proof.
+// It requires exactly one query, since one proof belongs to one encoding.
+pub fn check_proof(text string, proof_text string) !bool {
+	script := frontend.parse_script(text)!
+	if script.queries.len != 1 {
+		return error('proof checking needs exactly one check-sat')
+	}
+	vars := script.atom_vars()!
+	assertions := script.queries[0]
+	clauses := kernel.encode(assertions, vars)!
+	atoms := kernel.theory_atoms(assertions, vars)!
+	eqs := kernel.theory_eqs(assertions, vars)!
 	steps := kernel.parse_proof(proof_text)!
 	return kernel.check_proof_with_eqs(clauses, atoms, eqs, steps)
 }

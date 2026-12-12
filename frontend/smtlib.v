@@ -29,7 +29,8 @@ struct Sort {
 pub struct Script {
 pub:
 	decls      []Decl
-	assertions []kernel.Term
+	assertions []kernel.Term   // assertions of the final state
+	queries    [][]kernel.Term // one entry per check-sat (or the final state)
 }
 
 // Macro is a define-fun: the body is parsed on each application, with the
@@ -99,8 +100,10 @@ pub fn (s Script) atom_vars() !map[string]int {
 			}
 		}
 	}
-	for t in s.assertions {
-		a.collect(t)!
+	for q in s.queries {
+		for t in q {
+			a.collect(t)!
+		}
 	}
 	return a.vars
 }
@@ -156,7 +159,9 @@ pub fn parse_script(text string) !Script {
 	mut decls := []Decl{}
 	mut seen := map[string]bool{}
 	mut macros := map[string]Macro{}
-	mut assertions := []kernel.Term{}
+	mut stack := []kernel.Term{}
+	mut scopes := []int{}
+	mut queries := [][]kernel.Term{}
 	for s in roots {
 		if !s.is_list {
 			return error('expected a command, got `${s.val}`')
@@ -240,11 +245,29 @@ pub fn parse_script(text string) !Script {
 					env:    map[string]kernel.Term{}
 					macros: macros
 				}
-				assertions << term_of(args[0], ctx)!
+				stack << term_of(args[0], ctx)!
 			}
-			'set-logic', 'set-option', 'set-info', 'check-sat', 'exit', 'get-model',
-			'get-value', 'get-unsat-core', 'get-proof', 'get-info', 'get-option', 'echo',
-			'declare-sort' {
+			'check-sat' {
+				queries << stack.clone()
+			}
+			'push' {
+				n := if args.len == 0 { 1 } else { atom_name(args[0])!.int() }
+				for _ in 0 .. n {
+					scopes << stack.len
+				}
+			}
+			'pop' {
+				n := if args.len == 0 { 1 } else { atom_name(args[0])!.int() }
+				for _ in 0 .. n {
+					if scopes.len == 0 {
+						return error('pop without push')
+					}
+					target := scopes.pop()
+					stack = stack[..target]
+				}
+			}
+			'set-logic', 'set-option', 'set-info', 'exit', 'get-model', 'get-value',
+			'get-unsat-core', 'get-proof', 'get-info', 'get-option', 'echo', 'declare-sort' {
 				// accepted, no effect
 			}
 			else {
@@ -252,9 +275,13 @@ pub fn parse_script(text string) !Script {
 			}
 		}
 	}
+	if queries.len == 0 {
+		queries << stack.clone()
+	}
 	return Script{
 		decls:      decls
-		assertions: assertions
+		assertions: stack.clone()
+		queries:    queries
 	}
 }
 

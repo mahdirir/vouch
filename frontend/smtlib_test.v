@@ -318,3 +318,21 @@ fn test_quoted_symbols() {
 	assert script.decls[0].name == 'p q'
 	assert script.assertions[0].name == 'p q'
 }
+
+fn test_push_pop_queries() {
+	script := parse_script('(declare-const p Bool)
+(assert p)
+(check-sat)
+(push 1)
+(assert (not p))
+(check-sat)
+(pop 1)
+(check-sat)
+') or {
+		panic('${err}')
+	}
+	assert script.queries.len == 3
+	assert script.queries[0].len == 1
+	assert script.queries[1].len == 2
+	assert script.queries[2].len == 1
+}

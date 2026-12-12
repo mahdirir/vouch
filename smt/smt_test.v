@@ -120,3 +120,21 @@ fn test_general_lia_sat_model() {
 	assert out.status == .sat
 	assert out.ints['x'] >= 3 && out.ints['x'] <= 5
 }
+
+fn test_multiple_queries() {
+	outs := solve_all('(declare-const p Bool)
+(assert p)
+(check-sat)
+(push 1)
+(assert (not p))
+(check-sat)
+(pop 1)
+(check-sat)
+') or {
+		panic('${err}')
+	}
+	assert outs.len == 3
+	assert outs[0].status == .sat
+	assert outs[1].status == .unsat
+	assert outs[2].status == .sat
+}

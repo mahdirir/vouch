@@ -38,22 +38,24 @@ fn solve(args []string) {
 		exit(1)
 	}
 	if is_smt2(args[2]) {
-		out := smt.solve(text) or {
+		outcomes := smt.solve_all(text) or {
 			eprintln('error: ${err}')
 			exit(1)
 		}
-		match out.status {
-			.sat {
-				println('sat')
-				println('(model ${out.model_str()})')
-			}
-			.unsat {
-				println('unsat')
-				eprint(kernel.format_proof(out.proof))
-			}
-			.unknown {
-				println('unknown')
-				exit(2)
+		for out in outcomes {
+			match out.status {
+				.sat {
+					println('sat')
+					println('(model ${out.model_str()})')
+				}
+				.unsat {
+					println('unsat')
+					eprint(kernel.format_proof(out.proof))
+				}
+				.unknown {
+					println('unknown')
+					exit(2)
+				}
 			}
 		}
 		return
