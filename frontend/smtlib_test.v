@@ -11,7 +11,9 @@ fn test_parse_propositional_script() {
 (check-sat)
 '
 	script := parse_script(text) or { panic('${err}') }
-	assert script.atoms == ['p', 'q']
+	assert script.decls.len == 2
+	assert script.decls[0].name == 'p'
+	assert script.decls[1].name == 'q'
 	assert script.assertions.len == 1
 	assert script.assertions[0].kind == .conj
 }
@@ -55,4 +57,54 @@ fn test_sat_smt() {
 		clauses:  cnf
 	})
 	assert res.status == .sat
+}
+
+fn solve_and_check(text string) sat.SolveResult {
+	script := parse_script(text) or { panic('${text}\n${err}') }
+	vars := script.atom_vars()
+	cnf := kernel.encode(script.assertions, vars) or { panic('${text}\n${err}') }
+	res := sat.solve(sat.Cnf{
+		num_vars: sat.max_var(cnf)
+		clauses:  cnf
+	})
+	if res.status == .unsat {
+		ok := kernel.check(cnf, res.proof) or { panic('unsat proof rejected: ${err}') }
+		assert ok
+	}
+	return res
+}
+
+fn test_bv_constants() {
+	assert solve_and_check('(assert (= (bvadd #b0001 #b0010) #b0011))').status == .sat
+	assert solve_and_check('(assert (not (= (bvadd #b0001 #b0010) #b0011)))').status == .unsat
+	assert solve_and_check('(assert (= #xf #b1111))').status == .sat
+	assert solve_and_check('(assert (not (= #xf #b1111)))').status == .unsat
+	assert solve_and_check('(assert (= (bvadd (_ bv1 4) (_ bv2 4)) (_ bv3 4)))').status == .sat
+	assert solve_and_check('(assert (= (bvsub #b0100 #b0001) #b0011))').status == .sat
+	assert solve_and_check('(assert (= (bvneg #b0011) #b1101))').status == .sat
+}
+
+fn test_bv_symbolic_identities() {
+	assert solve_and_check('(declare-const x (_ BitVec 2))
+(declare-const y (_ BitVec 2))
+(assert (not (= (bvadd x y) (bvadd y x))))
+').status == .unsat
+	assert solve_and_check('(declare-const x (_ BitVec 2))
+(assert (not (= (bvadd x #b00) x)))
+').status == .unsat
+	assert solve_and_check('(declare-const x (_ BitVec 4))
+(assert (not (= (concat ((_ extract 3 2) x) ((_ extract 1 0) x)) x)))
+').status == .unsat
+	assert solve_and_check('(declare-const x (_ BitVec 2))
+(assert (not (bvule x x)))
+').status == .unsat
+	assert solve_and_check('(declare-const x (_ BitVec 2))
+(assert (bvult x #b00))
+').status == .unsat
+}
+
+fn test_bv_ite() {
+	assert solve_and_check('(assert (= (ite true #b01 #b10) #b01))').status == .sat
+	assert solve_and_check('(assert (not (= (ite true #b01 #b10) #b10)))').status == .sat
+	assert solve_and_check('(assert (not (= (ite true #b01 #b10) #b01)))').status == .unsat
 }

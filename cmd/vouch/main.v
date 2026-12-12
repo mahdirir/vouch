@@ -50,7 +50,20 @@ fn solve_cnf(text string) {
 		exit(1)
 	}
 	res := sat.solve(cnf)
-	print_result(res, cnf.num_vars, []string{})
+	match res.status {
+		.sat {
+			println('sat')
+			println('(model ${model_str(res.model, cnf.num_vars)})')
+		}
+		.unsat {
+			println('unsat')
+			eprint(kernel.format_steps(res.proof))
+		}
+		.unknown {
+			println('unknown')
+			exit(2)
+		}
+	}
 }
 
 fn solve_smt(text string) {
@@ -68,18 +81,10 @@ fn solve_smt(text string) {
 		num_vars: num_vars
 		clauses:  clauses
 	})
-	print_result(res, num_vars, script.atoms)
-}
-
-fn print_result(res sat.SolveResult, num_vars int, atoms []string) {
 	match res.status {
 		.sat {
 			println('sat')
-			if atoms.len > 0 {
-				println('(model ${smt_model_str(res.model, atoms)})')
-			} else {
-				println('(model ${model_str(res.model, num_vars)})')
-			}
+			println('(model ${smt_model_str(res.model, script, vars)})')
 		}
 		.unsat {
 			println('unsat')
@@ -145,14 +150,21 @@ fn model_str(model []int, num_vars int) string {
 	return out
 }
 
-fn smt_model_str(model []int, atoms []string) string {
+fn smt_model_str(model []int, script frontend.Script, vars map[string]int) string {
 	mut out := ''
-	for i, a in atoms {
-		if i > 0 {
-			out += ' '
+	for d in script.decls {
+		if d.width == 0 {
+			val := if model[vars[d.name]] == 1 { 'true' } else { 'false' }
+			out += '(${d.name} ${val})'
+		} else {
+			mut bits := ''
+			for k in 0 .. d.width {
+				i := d.width - 1 - k
+				bits += if model[vars['${d.name}#${i}']] == 1 { '1' } else { '0' }
+			}
+			out += '(${d.name} #b${bits})'
 		}
-		val := if model[i + 1] == 1 { 'true' } else { 'false' }
-		out += '(${a} ${val})'
+		out += ' '
 	}
-	return out
+	return out.trim_space()
 }

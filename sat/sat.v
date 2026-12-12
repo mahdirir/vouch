@@ -245,16 +245,39 @@ fn dp_refute(clauses [][]int) ([]kernel.ProofStep, bool) {
 	mut steps := []kernel.ProofStep{}
 	mut active := store.keys()
 	active.sort()
-	mut top_var := 0
-	for _, lits in store {
-		for lit in lits {
-			v := var_of(lit)
-			if v > top_var {
-				top_var = v
+	// Eliminate the variable with the fewest resolvents first: Tseitin gate
+	// variables are cheap, input variables are expensive.
+	for active.len > 0 {
+		mut pos_count := map[int]int{}
+		mut neg_count := map[int]int{}
+		for id in active {
+			for lit in store[id] {
+				if lit > 0 {
+					pos_count[lit]++
+				} else {
+					neg_count[-lit]++
+				}
 			}
 		}
-	}
-	for v in 1 .. (top_var + 1) {
+		mut all := pos_count.keys()
+		all << neg_count.keys()
+		mut best := 0
+		mut best_cost := 0
+		for cand in all {
+			mut cost := pos_count[cand] * neg_count[cand]
+			if pos_count[cand] <= 1 || neg_count[cand] <= 1 {
+				// Units and pure literals always simplify the clause set.
+				cost = -1
+			}
+			if best == 0 || cost < best_cost || (cost == best_cost && cand < best) {
+				best = cand
+				best_cost = cost
+			}
+		}
+		if best == 0 {
+			break
+		}
+		v := best
 		mut pos := []int{}
 		mut neg := []int{}
 		mut others := []int{}
@@ -298,6 +321,10 @@ fn dp_refute(clauses [][]int) ([]kernel.ProofStep, bool) {
 				}
 				if res.len == 0 {
 					return steps, true
+				}
+				if steps.len > 50_000 {
+					// Give up rather than hang: the caller reports `unknown`.
+					return steps, false
 				}
 				new_ids << new_id
 			}

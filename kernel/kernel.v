@@ -183,13 +183,32 @@ pub enum TermKind {
 	implies
 	iff
 	ite
+	bv_const
+	bv_var
+	bv_not
+	bv_neg
+	bv_and
+	bv_or
+	bv_xor
+	bv_add
+	bv_sub
+	bv_concat
+	bv_extract
+	bv_eq
+	bv_ult
+	bv_ule
+	bv_ite
 }
 
 pub struct Term {
 pub:
-	kind TermKind
-	name string
-	args []Term
+	kind  TermKind
+	name  string
+	args  []Term
+	width int
+	value int
+	hi    int
+	lo    int
 }
 
 pub fn atom(name string) Term {
@@ -264,16 +283,176 @@ pub fn ite(c Term, a Term, b Term) Term {
 	}
 }
 
+pub fn bv_var(name string, width int) Term {
+	return Term{
+		kind:  .bv_var
+		name:  name
+		args:  []Term{}
+		width: width
+	}
+}
+
+pub fn bv_const(value int, width int) Term {
+	return Term{
+		kind:  .bv_const
+		name:  ''
+		args:  []Term{}
+		width: width
+		value: value
+	}
+}
+
+pub fn bv_not(a Term) Term {
+	return Term{
+		kind:  .bv_not
+		name:  ''
+		args:  [a]
+		width: a.width
+	}
+}
+
+pub fn bv_neg(a Term) Term {
+	return Term{
+		kind:  .bv_neg
+		name:  ''
+		args:  [a]
+		width: a.width
+	}
+}
+
+pub fn bv_and(a Term, b Term) Term {
+	return Term{
+		kind:  .bv_and
+		name:  ''
+		args:  [a, b]
+		width: a.width
+	}
+}
+
+pub fn bv_or(a Term, b Term) Term {
+	return Term{
+		kind:  .bv_or
+		name:  ''
+		args:  [a, b]
+		width: a.width
+	}
+}
+
+pub fn bv_xor(a Term, b Term) Term {
+	return Term{
+		kind:  .bv_xor
+		name:  ''
+		args:  [a, b]
+		width: a.width
+	}
+}
+
+pub fn bv_add(a Term, b Term) Term {
+	return Term{
+		kind:  .bv_add
+		name:  ''
+		args:  [a, b]
+		width: a.width
+	}
+}
+
+pub fn bv_sub(a Term, b Term) Term {
+	return Term{
+		kind:  .bv_sub
+		name:  ''
+		args:  [a, b]
+		width: a.width
+	}
+}
+
+// bv_concat puts `a` in the high bits and `b` in the low bits.
+pub fn bv_concat(a Term, b Term) Term {
+	return Term{
+		kind:  .bv_concat
+		name:  ''
+		args:  [a, b]
+		width: a.width + b.width
+	}
+}
+
+pub fn bv_extract(a Term, hi int, lo int) Term {
+	return Term{
+		kind:  .bv_extract
+		name:  ''
+		args:  [a]
+		width: hi - lo + 1
+		hi:    hi
+		lo:    lo
+	}
+}
+
+pub fn bv_eq(a Term, b Term) Term {
+	return Term{
+		kind: .bv_eq
+		name: ''
+		args: [a, b]
+	}
+}
+
+pub fn bv_ult(a Term, b Term) Term {
+	return Term{
+		kind: .bv_ult
+		name: ''
+		args: [a, b]
+	}
+}
+
+pub fn bv_ule(a Term, b Term) Term {
+	return Term{
+		kind: .bv_ule
+		name: ''
+		args: [a, b]
+	}
+}
+
+pub fn bv_ite(c Term, a Term, b Term) Term {
+	return Term{
+		kind:  .bv_ite
+		name:  ''
+		args:  [c, a, b]
+		width: a.width
+	}
+}
+
+// is_bool reports whether `t` denotes a boolean (as opposed to a bit-vector).
+pub fn is_bool(t Term) bool {
+	match t.kind {
+		.atom, .const_true, .const_false, .neg, .conj, .disj, .implies, .iff, .ite, .bv_eq,
+		.bv_ult, .bv_ule {
+			return true
+		}
+		else {
+			return false
+		}
+	}
+}
+
 struct Encoder {
 mut:
 	next_var int
 	clauses  [][]int
+	true_lit int
 }
 
 fn (mut e Encoder) fresh() int {
 	v := e.next_var
 	e.next_var++
 	return v
+}
+
+// true_bit returns a literal that is forced true, for constant bits.
+fn (mut e Encoder) true_bit() int {
+	if e.true_lit == 0 {
+		v := e.fresh()
+		e.clauses << [v]
+		e.true_lit = v
+	}
+	return e.true_lit
 }
 
 fn (mut e Encoder) enc(t Term, atom_vars map[string]int) !int {
@@ -365,6 +544,33 @@ fn (mut e Encoder) enc(t Term, atom_vars map[string]int) !int {
 			e.clauses << [c, b, -v]
 			return v
 		}
+		.bv_eq {
+			a := e.blast(t.args[0], atom_vars)!
+			b := e.blast(t.args[1], atom_vars)!
+			if a.len != b.len {
+				return error('bit-vector width mismatch in =')
+			}
+			return e.eq_bits(a, b)
+		}
+		.bv_ult {
+			a := e.blast(t.args[0], atom_vars)!
+			b := e.blast(t.args[1], atom_vars)!
+			if a.len != b.len {
+				return error('bit-vector width mismatch in bvult')
+			}
+			return e.ult_bits(a, b)
+		}
+		.bv_ule {
+			a := e.blast(t.args[0], atom_vars)!
+			b := e.blast(t.args[1], atom_vars)!
+			if a.len != b.len {
+				return error('bit-vector width mismatch in bvule')
+			}
+			return -e.ult_bits(b, a)
+		}
+		else {
+			return error('expected a boolean term, got a bit-vector term')
+		}
 	}
 }
 
@@ -379,6 +585,7 @@ pub fn encode(assertions []Term, atom_vars map[string]int) ![][]int {
 	mut e := Encoder{
 		next_var: next
 		clauses:  [][]int{}
+		true_lit: 0
 	}
 	for a in assertions {
 		root := e.enc(a, atom_vars)!
@@ -418,4 +625,211 @@ pub fn check_encoding(assertions []Term, atom_vars map[string]int, cnf [][]int) 
 		return error('CNF is not the Tseitin encoding of the assertions')
 	}
 	return true
+}
+
+// --- Bit-blasting ----------------------------------------------------------
+
+fn (mut e Encoder) and2(a int, b int) int {
+	v := e.fresh()
+	e.clauses << [-v, a]
+	e.clauses << [-v, b]
+	e.clauses << [v, -a, -b]
+	return v
+}
+
+fn (mut e Encoder) or2(a int, b int) int {
+	v := e.fresh()
+	e.clauses << [v, -a]
+	e.clauses << [v, -b]
+	e.clauses << [-v, a, b]
+	return v
+}
+
+fn (mut e Encoder) xor2(a int, b int) int {
+	v := e.fresh()
+	e.clauses << [-v, a, b]
+	e.clauses << [-v, -a, -b]
+	e.clauses << [v, -a, b]
+	e.clauses << [v, a, -b]
+	return v
+}
+
+// mux returns "if c then a else b" for literals.
+fn (mut e Encoder) mux(c int, a int, b int) int {
+	v := e.fresh()
+	e.clauses << [-c, -a, v]
+	e.clauses << [-c, a, -v]
+	e.clauses << [c, -b, v]
+	e.clauses << [c, b, -v]
+	return v
+}
+
+fn (mut e Encoder) add_bits(a []int, b []int, carry_in int) ([]int, int) {
+	mut out := []int{cap: a.len}
+	mut carry := carry_in
+	for i in 0 .. a.len {
+		s1 := e.xor2(a[i], b[i])
+		out << e.xor2(s1, carry)
+		c1 := e.and2(a[i], b[i])
+		c2 := e.and2(s1, carry)
+		carry = e.or2(c1, c2)
+	}
+	return out, carry
+}
+
+fn (mut e Encoder) neg_bits(a []int) []int {
+	mut out := []int{cap: a.len}
+	mut carry := e.true_bit()
+	for i in 0 .. a.len {
+		inv := -a[i]
+		out << e.xor2(inv, carry)
+		carry = e.and2(inv, carry)
+	}
+	return out
+}
+
+fn (mut e Encoder) eq_bits(a []int, b []int) int {
+	mut acc := -e.true_bit()
+	for i in 0 .. a.len {
+		acc = e.or2(acc, e.xor2(a[i], b[i]))
+	}
+	return -acc
+}
+
+// ult_bits is unsigned a < b: a - b borrows iff a + ~b + 1 has no carry out.
+fn (mut e Encoder) ult_bits(a []int, b []int) int {
+	mut nb := []int{cap: b.len}
+	for x in b {
+		nb << -x
+	}
+	_, carry := e.add_bits(a, nb, e.true_bit())
+	return -carry
+}
+
+fn (mut e Encoder) blast(t Term, atom_vars map[string]int) ![]int {
+	match t.kind {
+		.bv_var {
+			if t.width <= 0 {
+				return error('bit-vector `${t.name}` has non-positive width')
+			}
+			mut bits := []int{cap: t.width}
+			for i in 0 .. t.width {
+				key := '${t.name}#${i}'
+				if key !in atom_vars {
+					return error('bit `${key}` is not declared')
+				}
+				bits << atom_vars[key]
+			}
+			return bits
+		}
+		.bv_const {
+			if t.width <= 0 {
+				return error('bit-vector constant has non-positive width')
+			}
+			if t.width > 63 {
+				return error('bit-vector constants wider than 63 bits are not supported yet')
+			}
+			one := e.true_bit()
+			mut bits := []int{cap: t.width}
+			for i in 0 .. t.width {
+				bits << if ((t.value >> i) & 1) == 1 { one } else { -one }
+			}
+			return bits
+		}
+		.bv_not {
+			a := e.blast(t.args[0], atom_vars)!
+			mut out := []int{cap: a.len}
+			for x in a {
+				out << -x
+			}
+			return out
+		}
+		.bv_neg {
+			a := e.blast(t.args[0], atom_vars)!
+			return e.neg_bits(a)
+		}
+		.bv_and, .bv_or, .bv_xor, .bv_add, .bv_sub {
+			a := e.blast(t.args[0], atom_vars)!
+			b := e.blast(t.args[1], atom_vars)!
+			if a.len != b.len {
+				return error('bit-vector width mismatch')
+			}
+			match t.kind {
+				.bv_and {
+					mut out := []int{cap: a.len}
+					for i in 0 .. a.len {
+						out << e.and2(a[i], b[i])
+					}
+					return out
+				}
+				.bv_or {
+					mut out := []int{cap: a.len}
+					for i in 0 .. a.len {
+						out << e.or2(a[i], b[i])
+					}
+					return out
+				}
+				.bv_xor {
+					mut out := []int{cap: a.len}
+					for i in 0 .. a.len {
+						out << e.xor2(a[i], b[i])
+					}
+					return out
+				}
+				.bv_add {
+					false_lit := -e.true_bit()
+					out, _ := e.add_bits(a, b, false_lit)
+					return out
+				}
+				else {
+					// bv_sub: a + ~b + 1
+					mut nb := []int{cap: b.len}
+					for x in b {
+						nb << -x
+					}
+					out, _ := e.add_bits(a, nb, e.true_bit())
+					return out
+				}
+			}
+		}
+		.bv_concat {
+			hi := e.blast(t.args[0], atom_vars)!
+			lo := e.blast(t.args[1], atom_vars)!
+			mut out := []int{cap: hi.len + lo.len}
+			for x in lo {
+				out << x
+			}
+			for x in hi {
+				out << x
+			}
+			return out
+		}
+		.bv_extract {
+			a := e.blast(t.args[0], atom_vars)!
+			if t.lo < 0 || t.hi < t.lo || t.hi >= a.len {
+				return error('invalid extract range [${t.hi}:${t.lo}] of a ${a.len}-bit vector')
+			}
+			mut out := []int{cap: t.hi - t.lo + 1}
+			for i in t.lo .. (t.hi + 1) {
+				out << a[i]
+			}
+			return out
+		}
+		.bv_ite {
+			c := e.enc(t.args[0], atom_vars)!
+			a := e.blast(t.args[1], atom_vars)!
+			b := e.blast(t.args[2], atom_vars)!
+			if a.len != b.len {
+				return error('bit-vector width mismatch in ite')
+			}
+			mut out := []int{cap: a.len}
+			for i in 0 .. a.len {
+				out << e.mux(c, a[i], b[i])
+			}
+			return out
+		}
+		else {
+			return error('expected a bit-vector term')
+		}
+	}
 }

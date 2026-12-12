@@ -55,6 +55,15 @@ Rules:
 2. Competitive (within ~2x median) on a pinned QF_BV/QF_LIA slice.
 3. A first-class V API, with no C dependency for users.
 
+## Known limitations
+
+- The engine is Davis-Putnam based. It is complete but can blow up; a 50k-step
+  cap turns that into `unknown`, never into a wrong answer. A 3-bit adder
+  identity already hits the cap.
+- Next engine milestone: CDCL with RUP/LRAT certificates checked by the kernel.
+- Bit-vector multiplication, arrays, quantifiers and arithmetic beyond the
+  boolean/bit-vector core are not implemented yet.
+
 ## Non-goals
 
 - Beating Z3 or cvc5 overall.
