@@ -2,6 +2,7 @@ module main
 
 fn test_sample_proves() {
 	s := check_file('vcheck/testdata/sample.v') or { panic('${err}') }
-	assert s.checks == 1
-	assert s.proved == 1
+	// abs_like's assert is checked on both branches, add's once.
+	assert s.checks == 3
+	assert s.proved == 3
 }

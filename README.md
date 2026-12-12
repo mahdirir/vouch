@@ -52,8 +52,8 @@ The root module also exposes `solve_cnf`, `check_smt_proof` and
 
 ## Checking V code
 
-`vcheck` verifies `assert` statements in straight-line V code by translating
-them to SMT and discharging them with Vouch:
+`vcheck` verifies `assert` statements in straight-line and branching V code by
+translating each path to SMT and discharging it with Vouch:
 
 ```sh
 v run vcheck vcheck/testdata/sample.v

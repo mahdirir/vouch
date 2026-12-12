@@ -73,8 +73,8 @@ Rules:
   implemented, and Int-indexed instances stay `unknown` until arithmetic and UF
   share equalities (Nelson-Oppen).
 - Quantifiers are not implemented yet.
-- vcheck (the V front end) handles straight-line integer code with `assert`
-  only: no branches, loops, function calls or sort checking yet.
+- vcheck (the V front end) handles integer code with `assert`, assignments and
+  if/else: no loops, function calls or sort checking yet.
 
 ## Non-goals
 
