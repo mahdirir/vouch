@@ -50,6 +50,15 @@ assert out.status == .unsat
 The root module also exposes `solve_cnf`, `check_smt_proof` and
 `check_cnf_proof`.
 
+## Checking V code
+
+`vcheck` verifies `assert` statements in straight-line V code by translating
+them to SMT and discharging them with Vouch:
+
+```sh
+v run vcheck vcheck/testdata/sample.v
+```
+
 ## Layout
 
 ```
