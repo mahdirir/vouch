@@ -211,9 +211,6 @@ pub fn parse_script(text string) !Script {
 					parse_sort(a)!
 				}
 				sort := parse_sort(args[2])!
-				if arity > 0 && sort.kind != .uf_sort {
-					return error('functions returning non-uninterpreted sorts are not supported yet')
-				}
 				if name in seen {
 					return error('duplicate declaration `${name}`')
 				}
@@ -493,7 +490,8 @@ fn term_of(s Sexp, ctx TermCtx) !kernel.Term {
 		return term_of(m.body, call_ctx)!
 	}
 	for d in ctx.decls {
-		if d.name == op && d.kind == .uf_sort {
+		// any function with arguments is an uninterpreted application
+		if d.name == op && d.arity > 0 {
 			if d.arity != args.len {
 				return error('${op} expects ${d.arity} arguments')
 			}

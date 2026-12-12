@@ -25,3 +25,14 @@ fn sum_to(n int) int {
 	assert s >= 0
 	return s
 }
+
+fn double(a int) int {
+	return 2 * a
+}
+
+fn quad(a int) int {
+	b := double(a)
+	c := double(b)
+	assert c == double(double(a))
+	return c
+}

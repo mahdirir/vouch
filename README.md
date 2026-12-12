@@ -54,7 +54,8 @@ The root module also exposes `solve_cnf`, `check_smt_proof` and
 
 `vcheck` verifies `assert` statements in V code by translating each path to
 SMT and discharging it with Vouch. Loops are supported when their invariants
-are written as `assert`s directly before them:
+are written as `assert`s directly before them, and function calls are modeled
+as uninterpreted functions:
 
 ```sh
 v run vcheck vcheck/testdata/sample.v

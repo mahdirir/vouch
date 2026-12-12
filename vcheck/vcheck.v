@@ -4,9 +4,10 @@ import os
 import json2
 import vouch.smt
 
-// vcheck verifies `assert` statements in straight-line and branching V code.
-// It reads the AST that the V compiler prints as JSON, symbolically executes
-// each path with SSA-style versions, and discharges assertions with Vouch.
+// vcheck verifies `assert` statements in V code. It reads the AST that the V
+// compiler prints as JSON, symbolically executes each path with SSA-style
+// versions, and discharges assertions with Vouch. Function calls are modeled
+// as uninterpreted functions, which is sound but incomplete.
 
 struct AstNode {
 pub:
@@ -66,9 +67,10 @@ fn check_file(path string) !Summary {
 }
 
 fn check_fn(f AstNode) Summary {
-	mut decls := map[string]bool{}
+	// symbols maps a name to its arity: -1 for a value, n >= 0 for a function
+	mut symbols := map[string]int{}
 	mut s := Summary{}
-	walk_stmts(f.children, []string{}, map[string]string{}, mut decls, mut s)
+	walk_stmts(f.children, []string{}, map[string]string{}, mut symbols, mut s)
 	return s
 }
 
@@ -86,7 +88,7 @@ fn current_name(versions map[string]string, name string) string {
 
 // walk_stmts follows one path: `assumptions` holds the path condition and
 // `versions` maps source variables to their current SSA names.
-fn walk_stmts(stmts []AstNode, assumptions []string, versions map[string]string, mut decls map[string]bool, mut s Summary) {
+fn walk_stmts(stmts []AstNode, assumptions []string, versions map[string]string, mut symbols map[string]int, mut s Summary) {
 	mut current := assumptions.clone()
 	mut vars := copy_versions(versions)
 	// asserts directly before a loop are its invariants
@@ -94,7 +96,7 @@ fn walk_stmts(stmts []AstNode, assumptions []string, versions map[string]string,
 	for i := 0; i < stmts.len; i++ {
 		stmt := stmts[i]
 		if stmt.kind == 'for_stmt' {
-			walk_loop(stmt, pending, stmts[i + 1..], current, vars, mut decls, mut s)
+			walk_loop(stmt, pending, stmts[i + 1..], current, vars, mut symbols, mut s)
 			return
 		}
 		if stmt.kind != 'assert_stmt' {
@@ -106,19 +108,19 @@ fn walk_stmts(stmts []AstNode, assumptions []string, versions map[string]string,
 					eprintln('unsupported assignment, skipping')
 					continue
 				}
-				rhs := expr_smt(stmt.children[1], vars, mut decls) or {
+				rhs := expr_smt(stmt.children[1], vars, mut symbols) or {
 					eprintln('unsupported assignment: ${err}')
 					continue
 				}
-				// decls grows by one per version, so the name is unique
-				new_name := '${stmt.children[0].value}!${decls.len}'
+				// symbols grows by one per version, so the name is unique
+				new_name := '${stmt.children[0].value}!${symbols.len}'
 				vars[stmt.children[0].value] = new_name
-				decls[new_name] = true
+				symbols[new_name] = -1
 				current << '(= ${new_name} ${rhs})'
 			}
 			'assert_stmt' {
 				if stmt.children.len == 1 {
-					check_assert(stmt.children[0], current, vars, mut decls, mut s)
+					check_assert(stmt.children[0], current, vars, mut symbols, mut s)
 					pending << stmt
 				}
 			}
@@ -130,27 +132,38 @@ fn walk_stmts(stmts []AstNode, assumptions []string, versions map[string]string,
 					eprintln('unsupported if shape, skipping')
 					continue
 				}
-				cond := expr_smt(stmt.children[0], vars, mut decls) or {
+				cond := expr_smt(stmt.children[0], vars, mut symbols) or {
 					eprintln('unsupported condition: ${err}')
 					continue
 				}
 				mut then_path := current.clone()
 				then_path << cond
-				walk_block(stmt.children[1], stmts[i + 1..], then_path, vars, mut decls, mut
+				walk_block(stmt.children[1], stmts[i + 1..], then_path, vars, mut symbols, mut
 					s)
 				mut else_path := current.clone()
 				else_path << '(not ${cond})'
 				if stmt.children.len == 3 {
-					walk_block(stmt.children[2], stmts[i + 1..], else_path, vars, mut decls, mut
+					walk_block(stmt.children[2], stmts[i + 1..], else_path, vars, mut symbols, mut
 						s)
 				} else {
-					walk_stmts(stmts[i + 1..], else_path, vars, mut decls, mut s)
+					walk_stmts(stmts[i + 1..], else_path, vars, mut symbols, mut s)
 				}
 				return
 			}
 			else {}
 		}
 	}
+}
+
+fn walk_block(block AstNode, rest []AstNode, assumptions []string, versions map[string]string, mut symbols map[string]int, mut s Summary) {
+	mut all := []AstNode{}
+	for st in block.children {
+		all << st
+	}
+	for st in rest {
+		all << st
+	}
+	walk_stmts(all, assumptions, versions, mut symbols, mut s)
 }
 
 fn find_kinds(nodes []AstNode, kinds []string) bool {
@@ -178,36 +191,35 @@ fn assigned_names(nodes []AstNode, mut names map[string]bool) {
 // walk_loop verifies a loop whose invariants are the asserts directly before
 // it: the body is checked under the invariants and the condition, and the code
 // after the loop under havoced variables that still satisfy the invariants.
-fn walk_loop(stmt AstNode, invariants []AstNode, rest []AstNode, current []string, vars map[string]string, mut decls map[string]bool, mut s Summary) {
+fn walk_loop(stmt AstNode, invariants []AstNode, rest []AstNode, current []string, vars map[string]string, mut symbols map[string]int, mut s Summary) {
 	if stmt.children.len < 4 || invariants.len == 0 {
 		eprintln('loop without invariants (put asserts before it), skipping')
-		walk_stmts(rest, current, vars, mut decls, mut s)
+		walk_stmts(rest, current, vars, mut symbols, mut s)
 		return
 	}
 	if stmt.children[0].kind != 'empty' || stmt.children[2].kind != 'empty' {
 		eprintln('unsupported loop form (only "for cond" is supported), skipping')
-		walk_stmts(rest, current, vars, mut decls, mut s)
+		walk_stmts(rest, current, vars, mut symbols, mut s)
 		return
 	}
 	mut body := []AstNode{}
 	for k in 3 .. stmt.children.len {
 		body << stmt.children[k]
 	}
-	jumps := find_kinds(body, ['break_stmt', 'continue_stmt'])
-	if jumps {
+	if find_kinds(body, ['break_stmt', 'continue_stmt']) {
 		eprintln('loop with break/continue, skipping')
-		walk_stmts(rest, current, vars, mut decls, mut s)
+		walk_stmts(rest, current, vars, mut symbols, mut s)
 		return
 	}
-	cond := expr_smt(stmt.children[1], vars, mut decls) or {
+	cond := expr_smt(stmt.children[1], vars, mut symbols) or {
 		eprintln('unsupported loop condition: ${err}')
-		walk_stmts(rest, current, vars, mut decls, mut s)
+		walk_stmts(rest, current, vars, mut symbols, mut s)
 		return
 	}
 	// body: assume invariants and the condition, then re-establish them
 	mut body_path := current.clone()
 	for inv in invariants {
-		goal := expr_smt(inv.children[0], vars, mut decls) or { '' }
+		goal := expr_smt(inv.children[0], vars, mut symbols) or { '' }
 		if goal != '' {
 			body_path << goal
 		}
@@ -217,49 +229,47 @@ fn walk_loop(stmt AstNode, invariants []AstNode, rest []AstNode, current []strin
 	for inv in invariants {
 		body_stmts << inv
 	}
-	walk_stmts(body_stmts, body_path, vars, mut decls, mut s)
+	walk_stmts(body_stmts, body_path, vars, mut symbols, mut s)
 	// after: havoc whatever the body may assign, then assume the invariants
 	mut assigned := map[string]bool{}
 	assigned_names(body, mut assigned)
 	mut mut_vars := copy_versions(vars)
 	for name in assigned.keys() {
-		new_name := '${name}!${decls.len}'
-		decls[new_name] = true
+		new_name := '${name}!${symbols.len}'
+		symbols[new_name] = -1
 		mut_vars[name] = new_name
 	}
 	mut after_path := current.clone()
 	for inv in invariants {
-		goal := expr_smt(inv.children[0], mut_vars, mut decls) or { '' }
+		goal := expr_smt(inv.children[0], mut_vars, mut symbols) or { '' }
 		if goal != '' {
 			after_path << goal
 		}
 	}
 	after_path << '(not ${cond})'
-	walk_stmts(rest, after_path, mut_vars, mut decls, mut s)
+	walk_stmts(rest, after_path, mut_vars, mut symbols, mut s)
 }
 
-fn walk_block(block AstNode, rest []AstNode, assumptions []string, versions map[string]string, mut decls map[string]bool, mut s Summary) {
-	mut all := []AstNode{}
-	for st in block.children {
-		all << st
-	}
-	for st in rest {
-		all << st
-	}
-	walk_stmts(all, assumptions, versions, mut decls, mut s)
-}
-
-fn check_assert(goal_node AstNode, assumptions []string, versions map[string]string, mut decls map[string]bool, mut s Summary) {
+fn check_assert(goal_node AstNode, assumptions []string, versions map[string]string, mut symbols map[string]int, mut s Summary) {
 	s.checks++
-	goal := expr_smt(goal_node, versions, mut decls) or {
+	goal := expr_smt(goal_node, versions, mut symbols) or {
 		eprintln('unsupported assertion: ${err}')
 		return
 	}
-	mut script := '(set-logic QF_LIA)\n'
-	mut names := decls.keys()
+	mut script := '(set-logic QF_UFLIA)\n'
+	mut names := symbols.keys()
 	names.sort()
 	for name in names {
-		script += '(declare-const ${name} Int)\n'
+		arity := symbols[name]
+		if arity < 0 {
+			script += '(declare-const ${name} Int)\n'
+		} else {
+			mut arg_sorts := ''
+			for _ in 0 .. arity {
+				arg_sorts += ' Int'
+			}
+			script += '(declare-fun ${name} (${arg_sorts.trim_space()}) Int)\n'
+		}
 	}
 	for a in assumptions {
 		script += '(assert ${a})\n'
@@ -282,11 +292,13 @@ fn check_assert(goal_node AstNode, assumptions []string, versions map[string]str
 	}
 }
 
-fn expr_smt(n AstNode, versions map[string]string, mut decls map[string]bool) !string {
+fn expr_smt(n AstNode, versions map[string]string, mut symbols map[string]int) !string {
 	match n.kind {
 		'ident' {
 			name := current_name(versions, n.value)
-			decls[name] = true
+			if name !in symbols {
+				symbols[name] = -1
+			}
 			return name
 		}
 		'int_literal' {
@@ -296,13 +308,29 @@ fn expr_smt(n AstNode, versions map[string]string, mut decls map[string]bool) !s
 			if n.children.len != 1 {
 				return error('malformed parenthesized expression')
 			}
-			return expr_smt(n.children[0], versions, mut decls)
+			return expr_smt(n.children[0], versions, mut symbols)
+		}
+		'call' {
+			if n.children.len < 1 || n.children[0].kind != 'ident' {
+				return error('unsupported call')
+			}
+			fname := n.children[0].value
+			arity := n.children.len - 1
+			if fname !in symbols || symbols[fname] < arity {
+				symbols[fname] = arity
+			}
+			mut call_args := ''
+			for k in 1 .. n.children.len {
+				arg := expr_smt(n.children[k], versions, mut symbols)!
+				call_args += ' ${arg}'
+			}
+			return '(${fname}${call_args})'
 		}
 		'prefix' {
 			if n.children.len != 1 {
 				return error('malformed prefix expression')
 			}
-			inner := expr_smt(n.children[0], versions, mut decls)!
+			inner := expr_smt(n.children[0], versions, mut symbols)!
 			return match n.op {
 				'minus' { '(- ${inner})' }
 				'not' { '(not ${inner})' }
@@ -313,8 +341,8 @@ fn expr_smt(n AstNode, versions map[string]string, mut decls map[string]bool) !s
 			if n.children.len != 2 {
 				return error('malformed infix expression')
 			}
-			l := expr_smt(n.children[0], versions, mut decls)!
-			r := expr_smt(n.children[1], versions, mut decls)!
+			l := expr_smt(n.children[0], versions, mut symbols)!
+			r := expr_smt(n.children[1], versions, mut symbols)!
 			return match n.op {
 				'plus' { '(+ ${l} ${r})' }
 				'minus' { '(- ${l} ${r})' }
