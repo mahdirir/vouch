@@ -113,7 +113,7 @@ fn solve_query(assertions []kernel.Term, vars map[string]int, decls []frontend.D
 						if progress {
 							continue
 						}
-						if !complete_arrays(mut astate) {
+						if !complete_arrays(astate) {
 							return unknown_outcome(decls, vars)
 						}
 						return SmtOutcome{

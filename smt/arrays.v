@@ -55,6 +55,32 @@ fn new_array_state(eqs []kernel.TheoryEq, clauses [][]int, next_var int) ArraySt
 	}
 }
 
+// ensure_term returns the universe index of `t`, creating it (and its missing
+// arguments) with term steps the kernel checks.
+fn (mut a ArrayState) ensure_term(t kernel.Term) !int {
+	key := kernel.term_key(t)
+	if key in a.index {
+		return a.index[key]
+	}
+	if t.kind != .uf_app {
+		return error('cannot create a non-application term')
+	}
+	mut arg_ids := []int{}
+	for arg in t.args {
+		ai := a.ensure_term(arg)!
+		arg_ids << ai
+	}
+	id := a.universe.len
+	a.steps << kernel.ProofStep(kernel.TermStep{
+		id:   id
+		name: t.name
+		args: arg_ids
+	})
+	a.universe << t
+	a.index[key] = id
+	return id
+}
+
 // ensure_atom returns the variable naming `l = r`, defining it (with a
 // definition step the kernel checks) if it is new.
 fn (mut a ArrayState) ensure_atom(l kernel.Term, r kernel.Term) !int {
@@ -62,12 +88,8 @@ fn (mut a ArrayState) ensure_atom(l kernel.Term, r kernel.Term) !int {
 	if key in a.atom_of {
 		return a.atom_of[key]
 	}
-	li := a.index[kernel.term_key(l)] or {
-		return error('array atom references a term outside the universe')
-	}
-	ri := a.index[kernel.term_key(r)] or {
-		return error('array atom references a term outside the universe')
-	}
+	li := a.ensure_term(l)!
+	ri := a.ensure_term(r)!
 	id := a.next_var
 	a.next_var++
 	a.steps << kernel.ProofStep(kernel.DefinitionStep{
@@ -120,7 +142,8 @@ fn same_term(a kernel.Term, b kernel.Term) bool {
 }
 
 // instantiate_arrays adds the array axiom instances that can be built from the
-// current term universe. It returns true if it added anything.
+// current term universe, creating missing terms and atoms as needed. It
+// returns true if it added anything.
 fn instantiate_arrays(mut a ArrayState) !bool {
 	before := a.steps.len
 	terms := a.universe.clone()
@@ -135,10 +158,13 @@ fn instantiate_arrays(mut a ArrayState) !bool {
 				atom := a.ensure_atom(t, val)!
 				a.add_lemma([atom])
 			} else {
-				sel := kernel.uf_app('select', [arr, k])
-				if kernel.term_key(sel) !in a.index {
+				if kernel.is_int(i) || kernel.is_int(k) {
+					// The index equality atom is not shared with the arithmetic
+					// theory yet (Nelson-Oppen), so do not guess.
+					a.gave_up = true
 					continue
 				}
+				sel := kernel.uf_app('select', [arr, k])
 				ik := a.ensure_atom(i, k)!
 				eq := a.ensure_atom(t, sel)!
 				a.add_lemma([ik, eq])
@@ -148,9 +174,6 @@ fn instantiate_arrays(mut a ArrayState) !bool {
 			inner := t.args[0]
 			if same_term(t.args[1], inner.args[1]) {
 				simplified := kernel.uf_app('store', [inner.args[0], inner.args[1], t.args[2]])
-				if kernel.term_key(simplified) !in a.index {
-					continue
-				}
 				atom := a.ensure_atom(t, simplified)!
 				a.add_lemma([atom])
 			}
@@ -159,30 +182,8 @@ fn instantiate_arrays(mut a ArrayState) !bool {
 	return a.steps.len > before
 }
 
-// complete_arrays reports whether every axiom instance over the term universe
-// could be instantiated. If not, a sat answer would not be trustworthy.
-fn complete_arrays(mut a ArrayState) bool {
-	if a.gave_up {
-		return false
-	}
-	for t in a.universe {
-		if is_select(t) && is_store(t.args[0]) {
-			st := t.args[0]
-			k := t.args[1]
-			if !same_term(k, st.args[1]) {
-				sel := kernel.uf_app('select', [st.args[0], k])
-				if kernel.term_key(sel) !in a.index {
-					return false
-				}
-			}
-		}
-		if is_store(t) && is_store(t.args[0]) {
-			inner := t.args[0]
-			simplified := kernel.uf_app('store', [inner.args[0], inner.args[1], t.args[2]])
-			if kernel.term_key(simplified) !in a.index {
-				return false
-			}
-		}
-	}
-	return true
+// complete_arrays reports whether the search can be trusted to claim sat:
+// every needed instance was built, with nothing dropped by the caps.
+fn complete_arrays(a ArrayState) bool {
+	return !a.gave_up
 }

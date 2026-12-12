@@ -19,7 +19,7 @@ and the bit-vector core exist; the remaining SMT theories do not yet.
 - [x] Bit-blasting and QF_BV core operators (kernel-checked: arithmetic, shifts, signed comparisons, extend/repeat/rotate)
 - [x] Integer arithmetic with kernel-checked Farkas lemmas: difference logic decided exactly, general linear arithmetic by Fourier-Motzkin (may answer `unknown`)
 - [x] Uninterpreted functions (`QF_UF`) with kernel-checked congruence lemmas
-- [x] Arrays (read-over-write, store-over-store) with kernel-checked axiom lemmas; incomplete, answers `unknown` when an instance needs a missing term
+- [x] Arrays (read-over-write, store-over-store) with kernel-checked axiom lemmas; incomplete (no extensionality, no shared Int equalities yet)
 - [x] Incremental scripts: `push` / `pop` and multiple `check-sat`
 - [ ] V program verification
 

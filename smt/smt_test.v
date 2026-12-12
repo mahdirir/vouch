@@ -182,3 +182,20 @@ fn test_arrays_incomplete_is_unknown() {
 	}
 	assert out.status == .unknown
 }
+
+fn test_arrays_new_terms_are_created() {
+	// select(a, j) never appears in the input; the engine must create it to
+	// derive the contradiction.
+	check_unsat('(declare-sort U 0)
+(declare-sort W 0)
+(declare-const a (Array U W))
+(declare-const i U)
+(declare-const j U)
+(declare-const v1 W)
+(declare-const v2 W)
+(assert (not (= i j)))
+(assert (= (select (store a i v1) j) v1))
+(assert (= (select (store a i v2) j) v2))
+(assert (not (= v1 v2)))
+')
+}
