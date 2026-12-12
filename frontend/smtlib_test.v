@@ -135,3 +135,50 @@ fn test_bv_ite() {
 	assert solve_and_check('(assert (not (= (ite true #b01 #b10) #b10)))').status == .sat
 	assert solve_and_check('(assert (not (= (ite true #b01 #b10) #b01)))').status == .unsat
 }
+
+fn test_parse_let_and_define_fun() {
+	script := parse_script('(declare-const p Bool)
+(define-fun both ((a Bool) (b Bool)) Bool (and a b))
+(assert (let ((x p)) (both x (not p))))
+') or {
+		panic('${err}')
+	}
+	assert script.assertions.len == 1
+	// (both p (not p)) unfolds to (and p (not p))
+	assert script.assertions[0].kind == .conj
+	assert script.assertions[0].args.len == 2
+}
+
+fn test_parse_distinct_and_xor() {
+	script := parse_script('(declare-const p Bool)
+(declare-const q Bool)
+(assert (distinct p q))
+(assert (xor p q))
+') or {
+		panic('${err}')
+	}
+	assert script.assertions.len == 2
+	// distinct over booleans is a conjunction of negated equalities
+	assert script.assertions[0].kind == .conj
+	// xor p q is (not (= p q))
+	assert script.assertions[1].kind == .neg
+}
+
+fn test_parse_nary_implies() {
+	script := parse_script('(declare-const p Bool)
+(declare-const q Bool)
+(declare-const r Bool)
+(assert (=> p q r))
+') or {
+		panic('${err}')
+	}
+	assert script.assertions.len == 1
+	assert script.assertions[0].kind == .implies
+}
+
+fn test_solve_with_let_is_unsat() {
+	res := solve_and_check('(declare-const p Bool)
+(assert (let ((x p)) (and x (not x))))
+')
+	assert res.status == .unsat
+}

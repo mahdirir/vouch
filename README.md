@@ -58,4 +58,5 @@ sat/         untrusted engine: DPLL, Davis-Putnam refutation, DIMACS
 ## Docs
 
 - [PLAN.md](PLAN.md) - phases, gates, success claims, non-goals
+- [docs/proofs.md](docs/proofs.md) - certificate formats and the trust model
 - [AGENTS.md](AGENTS.md) - rules for agents working in this repo

@@ -29,6 +29,20 @@ pub:
 	assertions []kernel.Term
 }
 
+// Macro is a define-fun: the body is parsed on each application, with the
+// parameters bound in the environment.
+struct Macro {
+	params []string
+	body   Sexp
+}
+
+// TermCtx carries the declarations, local let bindings and macros in scope.
+struct TermCtx {
+	decls  []Decl
+	env    map[string]kernel.Term
+	macros map[string]Macro
+}
+
 struct AtomVars {
 mut:
 	vars map[string]int
@@ -126,6 +140,7 @@ pub fn parse_script(text string) !Script {
 	roots := parse_all(text)!
 	mut decls := []Decl{}
 	mut seen := map[string]bool{}
+	mut macros := map[string]Macro{}
 	mut assertions := []kernel.Term{}
 	for s in roots {
 		if !s.is_list {
@@ -172,11 +187,36 @@ pub fn parse_script(text string) !Script {
 					width: sort.width
 				}
 			}
+			'define-fun' {
+				if args.len != 4 {
+					return error('define-fun expects 4 arguments')
+				}
+				name := atom_name(args[0])!
+				if !args[1].is_list {
+					return error('define-fun expects a parameter list')
+				}
+				mut params := []string{}
+				for p in args[1].items {
+					if !p.is_list || p.items.len != 2 {
+						return error('malformed define-fun parameter')
+					}
+					params << atom_name(p.items[0])!
+				}
+				macros[name] = Macro{
+					params: params
+					body:   args[3]
+				}
+			}
 			'assert' {
 				if args.len != 1 {
 					return error('assert expects 1 argument')
 				}
-				assertions << term_of(args[0], decls)!
+				ctx := TermCtx{
+					decls:  decls
+					env:    map[string]kernel.Term{}
+					macros: macros
+				}
+				assertions << term_of(args[0], ctx)!
 			}
 			'set-logic', 'set-option', 'set-info', 'check-sat', 'exit' {
 				// accepted, no effect
@@ -205,7 +245,7 @@ fn is_numeral(text string) bool {
 }
 
 fn bv_binary(text string) !kernel.Term {
-	mut value := 0
+	mut value := u64(0)
 	for i in 2 .. text.len {
 		c := text[i..i + 1]
 		value = value << 1
@@ -215,11 +255,11 @@ fn bv_binary(text string) !kernel.Term {
 			return error('invalid binary literal `${text}`')
 		}
 	}
-	return kernel.bv_const(value, text.len - 2)
+	return kernel.bv_const(int(value), text.len - 2)
 }
 
 fn bv_hex(text string) !kernel.Term {
-	mut value := 0
+	mut value := u64(0)
 	for i in 2 .. text.len {
 		c := text[i..i + 1]
 		digit := match c {
@@ -234,12 +274,23 @@ fn bv_hex(text string) !kernel.Term {
 				return error('invalid hex literal `${text}`')
 			}
 		}
-		value = (value << 4) | digit
+		value = (value << 4) | u64(digit)
 	}
-	return kernel.bv_const(value, (text.len - 2) * 4)
+	return kernel.bv_const(int(value), (text.len - 2) * 4)
 }
 
-fn term_of(s Sexp, decls []Decl) !kernel.Term {
+// eq_term builds the equality of two terms according to their sort.
+fn eq_term(a kernel.Term, b kernel.Term) kernel.Term {
+	if kernel.is_bool(a) && kernel.is_bool(b) {
+		return kernel.iff(a, b)
+	}
+	if kernel.is_int(a) || kernel.is_int(b) {
+		return kernel.conj([kernel.int_le(a, b), kernel.int_le(b, a)])
+	}
+	return kernel.bv_eq(a, b)
+}
+
+fn term_of(s Sexp, ctx TermCtx) !kernel.Term {
 	if !s.is_list {
 		if s.val == 'true' {
 			return kernel.ttrue()
@@ -259,7 +310,10 @@ fn term_of(s Sexp, decls []Decl) !kernel.Term {
 		if s.val.starts_with('-') && is_numeral(s.val[1..]) {
 			return kernel.int_const(s.val.int())
 		}
-		for d in decls {
+		if s.val in ctx.env {
+			return ctx.env[s.val]
+		}
+		for d in ctx.decls {
 			if d.name == s.val {
 				match d.kind {
 					.bool_sort { return kernel.atom(s.val) }
@@ -292,16 +346,62 @@ fn term_of(s Sexp, decls []Decl) !kernel.Term {
 				}
 				hi := atom_name(head.items[2])!.int()
 				lo := atom_name(head.items[3])!.int()
-				arg := term_of(s.items[1], decls)!
+				arg := term_of(s.items[1], ctx)!
 				return kernel.bv_extract(arg, hi, lo)
 			}
 		}
 		return error('unsupported term head')
 	}
 	op := atom_name(s.items[0])!
+	if op == 'let' {
+		if s.items.len != 3 {
+			return error('let expects bindings and a body')
+		}
+		bindings := s.items[1]
+		if !bindings.is_list {
+			return error('let expects a binding list')
+		}
+		mut new_env := map[string]kernel.Term{}
+		for k, v in ctx.env {
+			new_env[k] = v
+		}
+		for b in bindings.items {
+			if !b.is_list || b.items.len != 2 {
+				return error('malformed let binding')
+			}
+			name := atom_name(b.items[0])!
+			// let bindings are parallel: values see the outer scope
+			new_env[name] = term_of(b.items[1], ctx)!
+		}
+		body_ctx := TermCtx{
+			decls:  ctx.decls
+			env:    new_env
+			macros: ctx.macros
+		}
+		return term_of(s.items[2], body_ctx)!
+	}
 	mut args := []kernel.Term{}
 	for a in s.items[1..] {
-		args << term_of(a, decls)!
+		args << term_of(a, ctx)!
+	}
+	if op in ctx.macros {
+		m := ctx.macros[op]
+		if args.len != m.params.len {
+			return error('${op} expects ${m.params.len} arguments')
+		}
+		mut call_env := map[string]kernel.Term{}
+		for k, v in ctx.env {
+			call_env[k] = v
+		}
+		for i, p in m.params {
+			call_env[p] = args[i]
+		}
+		call_ctx := TermCtx{
+			decls:  ctx.decls
+			env:    call_env
+			macros: ctx.macros
+		}
+		return term_of(m.body, call_ctx)!
 	}
 	match op {
 		'not' {
@@ -316,23 +416,44 @@ fn term_of(s Sexp, decls []Decl) !kernel.Term {
 		'or' {
 			return kernel.disj(args)
 		}
-		'=>' {
-			if args.len != 2 {
-				return error('=> expects 2 arguments')
+		'xor' {
+			if args.len < 2 {
+				return error('xor expects at least 2 arguments')
 			}
-			return kernel.impl(args[0], args[1])
+			mut acc := args[0]
+			for i in 1 .. args.len {
+				acc = kernel.neg(kernel.iff(acc, args[i]))
+			}
+			return acc
+		}
+		'=>' {
+			if args.len < 2 {
+				return error('=> expects at least 2 arguments')
+			}
+			mut acc := args[args.len - 1]
+			for k in 0 .. args.len - 1 {
+				i := args.len - 2 - k
+				acc = kernel.impl(args[i], acc)
+			}
+			return acc
 		}
 		'=' {
 			if args.len != 2 {
 				return error('= expects 2 arguments')
 			}
-			if kernel.is_bool(args[0]) && kernel.is_bool(args[1]) {
-				return kernel.iff(args[0], args[1])
+			return eq_term(args[0], args[1])
+		}
+		'distinct' {
+			if args.len < 2 {
+				return error('distinct expects at least 2 arguments')
 			}
-			if kernel.is_int(args[0]) || kernel.is_int(args[1]) {
-				return kernel.conj([kernel.int_le(args[0], args[1]), kernel.int_le(args[1], args[0])])
+			mut parts := []kernel.Term{}
+			for i in 0 .. args.len {
+				for j in i + 1 .. args.len {
+					parts << kernel.neg(eq_term(args[i], args[j]))
+				}
 			}
-			return kernel.bv_eq(args[0], args[1])
+			return kernel.conj(parts)
 		}
 		'ite' {
 			if args.len != 3 {
