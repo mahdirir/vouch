@@ -105,3 +105,82 @@ fn test_combined_proof_rejects_bad_lemma() {
 	steps := [ProofStep(lemma), ProofStep(empty)]
 	assert (check_proof(cnf, atoms, steps) or { false }) == false
 }
+
+fn test_uf_atom_key_is_symmetric() {
+	a := uf_eq(uf_app('f', [uf_app('x', [])]), uf_app('y', []))
+	b := uf_eq(uf_app('y', []), uf_app('f', [uf_app('x', [])]))
+	assert uf_eq_key(a) == uf_eq_key(b)
+}
+
+fn test_theory_eqs_table() {
+	assertion := uf_eq(uf_app('x', []), uf_app('y', []))
+	mut vars := map[string]int{}
+	vars[uf_eq_key(assertion)] = 1
+	eqs := theory_eqs([assertion], vars) or { panic('${err}') }
+	assert eqs.len == 1
+	assert eqs[0].var_id == 1
+	clauses := encode([assertion], vars) or { panic('${err}') }
+	assert clauses == [[1]]
+}
+
+fn test_congruence_accepts_transitivity() {
+	// atoms: 1 = (x = y), 2 = (y = z), 3 = (x = z)
+	eqs := [
+		TheoryEq{
+			var_id: 1
+			left:   uf_app('x', [])
+			right:  uf_app('y', [])
+		},
+		TheoryEq{
+			var_id: 2
+			left:   uf_app('y', [])
+			right:  uf_app('z', [])
+		},
+		TheoryEq{
+			var_id: 3
+			left:   uf_app('x', [])
+			right:  uf_app('z', [])
+		},
+	]
+	// (not 1 or not 2 or 3)
+	step := CongruenceStep{
+		id:   4
+		lits: [-1, -2, 3]
+	}
+	ok := check_congruence(eqs, step) or { panic('${err}') }
+	assert ok
+	// (not 1 or 3) is not justified
+	bad := CongruenceStep{
+		id:   4
+		lits: [-1, 3]
+	}
+	assert (check_congruence(eqs, bad) or { false }) == false
+}
+
+fn test_congruence_accepts_function_congruence() {
+	// atoms: 1 = (x = y), 2 = (f x = f y)
+	eqs := [
+		TheoryEq{
+			var_id: 1
+			left:   uf_app('x', [])
+			right:  uf_app('y', [])
+		},
+		TheoryEq{
+			var_id: 2
+			left:   uf_app('f', [uf_app('x', [])])
+			right:  uf_app('f', [uf_app('y', [])])
+		},
+	]
+	// (not 1 or 2)
+	step := CongruenceStep{
+		id:   3
+		lits: [-1, 2]
+	}
+	assert check_congruence(eqs, step) or { panic('${err}') }
+	// (1) alone: assuming 1 false, nothing follows
+	bad := CongruenceStep{
+		id:   3
+		lits: [1]
+	}
+	assert (check_congruence(eqs, bad) or { false }) == false
+}

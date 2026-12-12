@@ -76,6 +76,8 @@ pub enum TermKind {
 	bv_sdiv
 	bv_srem
 	bv_smod
+	uf_app
+	uf_eq
 }
 
 pub struct Term {
@@ -444,6 +446,52 @@ pub fn bv_smod(a Term, b Term) Term {
 	}
 }
 
+pub fn uf_app(name string, args []Term) Term {
+	return Term{
+		kind: .uf_app
+		name: name
+		args: args
+	}
+}
+
+pub fn uf_eq(a Term, b Term) Term {
+	return Term{
+		kind: .uf_eq
+		name: ''
+		args: [a, b]
+	}
+}
+
+// is_uf reports whether `t` is an uninterpreted-function application.
+pub fn is_uf(t Term) bool {
+	return t.kind == .uf_app
+}
+
+// uf_key is the canonical structure key of an uninterpreted term.
+pub fn uf_key(t Term) string {
+	if t.kind != .uf_app {
+		return '?${int(t.kind)}:${t.name}:${t.width}'
+	}
+	mut inner := ''
+	for i, a in t.args {
+		if i > 0 {
+			inner += ','
+		}
+		inner += uf_key(a)
+	}
+	return '${t.name}(${inner})'
+}
+
+// uf_eq_key is order-independent, since equality is symmetric.
+pub fn uf_eq_key(t Term) string {
+	k1 := uf_key(t.args[0])
+	k2 := uf_key(t.args[1])
+	if k1 <= k2 {
+		return 'u;${k1};${k2}'
+	}
+	return 'u;${k2};${k1}'
+}
+
 // is_bool reports whether `t` denotes a boolean (as opposed to a bit-vector).
 pub fn is_bool(t Term) bool {
 	match t.kind {
@@ -608,6 +656,13 @@ fn (mut e Encoder) enc(t Term, atom_vars map[string]int) !int {
 		}
 		.int_le, .int_lt {
 			key := arith_atom_key(t)!
+			if key !in atom_vars {
+				return error('atom `${key}` is not declared')
+			}
+			return atom_vars[key]
+		}
+		.uf_eq {
+			key := uf_eq_key(t)
 			if key !in atom_vars {
 				return error('atom `${key}` is not declared')
 			}
@@ -1684,4 +1739,178 @@ pub fn check_proof(cnf [][]int, atoms []TheoryAtom, steps []ProofStep) !bool {
 		}
 	}
 	return error('proof does not derive the empty clause')
+}
+
+// --- Uninterpreted functions -----------------------------------------------
+
+// TheoryEq is an equality atom as the engine sees it: `left = right` holds
+// when literal `var_id` is true.
+pub struct TheoryEq {
+pub:
+	var_id int
+	left   Term
+	right  Term
+}
+
+struct EqCollector {
+mut:
+	eqs  []TheoryEq
+	seen map[int]bool
+}
+
+fn (mut c EqCollector) collect(t Term, atom_vars map[string]int) ! {
+	if t.kind == .uf_eq {
+		key := uf_eq_key(t)
+		if key !in atom_vars {
+			return error('equality atom `${key}` is not declared')
+		}
+		id := atom_vars[key]
+		if id !in c.seen {
+			c.seen[id] = true
+			c.eqs << TheoryEq{
+				var_id: id
+				left:   t.args[0]
+				right:  t.args[1]
+			}
+		}
+		return
+	}
+	for a in t.args {
+		c.collect(a, atom_vars)!
+	}
+}
+
+pub fn theory_eqs(assertions []Term, atom_vars map[string]int) ![]TheoryEq {
+	mut c := EqCollector{
+		seen: map[int]bool{}
+	}
+	for a in assertions {
+		c.collect(a, atom_vars)!
+	}
+	return c.eqs
+}
+
+// CongruenceStep is a theory lemma over equality atoms: assuming every literal
+// false must make congruence closure contradict an assumed disequality.
+pub struct CongruenceStep {
+pub:
+	id   int
+	lits []int
+}
+
+pub fn (s CongruenceStep) str() string {
+	mut lits := ''
+	for i, lit in s.lits {
+		if i > 0 {
+			lits += ' '
+		}
+		lits += lit.str()
+	}
+	return 'g ${s.id} ${lits} 0'
+}
+
+struct UfChecker {
+mut:
+	terms  []Term
+	ids    map[string]int
+	parent []int
+}
+
+fn (mut c UfChecker) add(t Term) int {
+	key := uf_key(t)
+	if key in c.ids {
+		return c.ids[key]
+	}
+	id := c.terms.len
+	c.terms << t
+	c.ids[key] = id
+	c.parent << id
+	for a in t.args {
+		c.add(a)
+	}
+	return id
+}
+
+fn (mut c UfChecker) find(x int) int {
+	mut root := x
+	for c.parent[root] != root {
+		root = c.parent[root]
+	}
+	mut y := x
+	for c.parent[y] != y {
+		next := c.parent[y]
+		c.parent[y] = root
+		y = next
+	}
+	return root
+}
+
+fn (mut c UfChecker) union(a int, b int) bool {
+	ra := c.find(a)
+	rb := c.find(b)
+	if ra == rb {
+		return false
+	}
+	c.parent[rb] = ra
+	return true
+}
+
+// check_congruence verifies a congruence lemma: every literal must name an
+// equality atom, assumed equalities are merged, congruence closure is run, and
+// some assumed disequality must end up between congruent terms.
+pub fn check_congruence(eqs []TheoryEq, step CongruenceStep) !bool {
+	mut table := map[int]TheoryEq{}
+	for q in eqs {
+		table[q.var_id] = q
+	}
+	mut c := UfChecker{
+		ids: map[string]int{}
+	}
+	mut diseqs := []int{}
+	for lit in step.lits {
+		v := var_of(lit)
+		if v !in table {
+			return error('step ${step.id}: ${v} is not an equality atom')
+		}
+		q := table[v]
+		li := c.add(q.left)
+		ri := c.add(q.right)
+		if lit > 0 {
+			diseqs << v
+		} else {
+			c.union(li, ri)
+		}
+	}
+	for {
+		mut changed := false
+		mut sigs := map[string]int{}
+		snapshot := c.terms.clone()
+		for i, t in snapshot {
+			if t.kind != .uf_app {
+				continue
+			}
+			mut sig := t.name + '('
+			for a in t.args {
+				sig += '${c.find(c.ids[uf_key(a)])},'
+			}
+			sig += ')'
+			if sig in sigs {
+				if c.union(c.find(sigs[sig]), c.find(i)) {
+					changed = true
+				}
+			} else {
+				sigs[sig] = i
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	for v in diseqs {
+		q := table[v]
+		if c.find(c.ids[uf_key(q.left)]) == c.find(c.ids[uf_key(q.right)]) {
+			return true
+		}
+	}
+	return error('step ${step.id}: no assumed disequality is violated')
 }
