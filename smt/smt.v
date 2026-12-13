@@ -36,7 +36,7 @@ pub fn (o SmtOutcome) model_str() string {
 				}
 				out += '(${d.name} #b${bits}) '
 			}
-			.int_sort {
+			.int_sort, .real_sort {
 				if d.name in o.ints {
 					out += '(${d.name} ${o.ints[d.name]}) '
 				}

@@ -6,7 +6,7 @@ fn test_atom_key_canonical_form() {
 	ka := arith_atom_key(a) or { panic('${err}') }
 	kb := arith_atom_key(b) or { panic('${err}') }
 	assert ka == kb
-	assert ka.starts_with('a;')
+	assert ka.starts_with('i;')
 }
 
 fn test_theory_atom_table() {
@@ -486,4 +486,35 @@ fn test_proof_with_sharing_step() {
 	steps := [ProofStep(sharing), ProofStep(empty)]
 	ok := check_proof_with_eqs(cnf, atoms, eqs, steps) or { panic('${err}') }
 	assert ok
+}
+
+fn test_farkas_strict() {
+	// x < 3 and 3 <= x contradict each other strictly.
+	a := real_lt(int_var('x'), int_const(3))
+	b := real_le(int_const(3), int_var('x'))
+	mut vars := map[string]int{}
+	vars[arith_atom_key(a) or { panic('${err}') }] = 1
+	vars[arith_atom_key(b) or { panic('${err}') }] = 2
+	atoms := theory_atoms([a, b], vars) or { panic('${err}') }
+	ok := check_farkas(atoms, FarkasStep{
+		id:     3
+		lits:   [-1, -2]
+		coeffs: [1, 1]
+	}) or {
+		panic('${err}')
+	}
+	assert ok
+	// x <= 3 and 3 <= x is consistent at x = 3, so the same combination
+	// must be rejected without strictness.
+	na := real_le(int_var('x'), int_const(3))
+	nb := real_le(int_const(3), int_var('x'))
+	mut nvars := map[string]int{}
+	nvars[arith_atom_key(na) or { panic('${err}') }] = 1
+	nvars[arith_atom_key(nb) or { panic('${err}') }] = 2
+	natoms := theory_atoms([na, nb], nvars) or { panic('${err}') }
+	assert (check_farkas(natoms, FarkasStep{
+		id:     3
+		lits:   [-1, -2]
+		coeffs: [1, 1]
+	}) or { false }) == false
 }

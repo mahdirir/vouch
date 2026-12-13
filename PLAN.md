@@ -63,8 +63,10 @@ Rules:
   arithmetic goes through Fourier-Motzkin with Farkas certificates, so it is
   sound but incomplete on integers: cases that need cuts end in `unknown`,
   never in a wrong answer. Nonlinear terms are rejected.
+- `Real` is supported with strict inequalities, but decimal literals are not
+  parsed yet and models are integer witnesses.
 - Next milestones: LRAT deletions for bounded checker memory, a simplex-based
-  LIA solver with cuts, arrays and quantifiers.
+  LIA/LRA solver with cuts, and quantifiers.
 - Uninterpreted functions are supported, but sorts are not checked. Equality
   sharing (Nelson-Oppen) covers equality atoms whose arithmetic difference
   atoms exist; other combinations stay unshared.

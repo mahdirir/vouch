@@ -3,7 +3,7 @@ module smt
 import vouch.kernel
 
 fn check_unsat(text string) {
-	out := solve(text) or { panic('${err}') }
+	out := solve(text) or { panic('${text}\n${err}') }
 	if out.status != .unsat {
 		panic('expected unsat, got ${out.status} for:\n${text}')
 	}
@@ -185,6 +185,33 @@ fn test_arith_incomplete_is_unknown() {
 		panic('${err}')
 	}
 	assert out.status == .unknown
+}
+
+fn test_real_strict_unsat() {
+	check_unsat('(declare-const x Real)
+(assert (< x 3))
+(assert (>= x 3))
+')
+}
+
+fn test_real_nonstrict_sat() {
+	out := solve('(declare-const x Real)
+(assert (<= x 3))
+(assert (>= x 3))
+') or {
+		panic('${err}')
+	}
+	assert out.status == .sat
+}
+
+fn test_real_strict_sat() {
+	out := solve('(declare-const x Real)
+(assert (< x 3))
+(assert (> x 0))
+') or {
+		panic('${err}')
+	}
+	assert out.status == .sat
 }
 
 fn test_arrays_new_terms_are_created() {

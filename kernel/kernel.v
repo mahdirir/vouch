@@ -80,6 +80,8 @@ pub enum TermKind {
 	bv_ror
 	uf_app
 	uf_eq
+	real_le
+	real_lt
 }
 
 pub struct Term {
@@ -515,11 +517,27 @@ pub fn bv_ror(a Term, b Term) Term {
 	}
 }
 
+pub fn real_le(a Term, b Term) Term {
+	return Term{
+		kind: .real_le
+		name: ''
+		args: [a, b]
+	}
+}
+
+pub fn real_lt(a Term, b Term) Term {
+	return Term{
+		kind: .real_lt
+		name: ''
+		args: [a, b]
+	}
+}
+
 // is_bool reports whether `t` denotes a boolean (as opposed to a bit-vector).
 pub fn is_bool(t Term) bool {
 	match t.kind {
 		.atom, .const_true, .const_false, .neg, .conj, .disj, .implies, .iff, .ite, .bv_eq,
-		.bv_ult, .bv_ule, .bv_slt, .bv_sle, .int_le, .int_lt {
+		.bv_ult, .bv_ule, .bv_slt, .bv_sle, .int_le, .int_lt, .real_le, .real_lt {
 			return true
 		}
 		else {
@@ -691,7 +709,7 @@ fn (mut e Encoder) enc_uncached(t Term, atom_vars map[string]int) !int {
 			}
 			return -e.ult_bits(b, a)
 		}
-		.int_le, .int_lt {
+		.int_le, .int_lt, .real_le, .real_lt {
 			key := arith_atom_key(t)!
 			if key !in atom_vars {
 				return error('atom `${key}` is not declared')
@@ -1539,6 +1557,11 @@ pub fn atom_ineq(t Term) !LinearExpr {
 			e.constant += 1
 			return normalize_linear(e)
 		}
+		.real_le, .real_lt {
+			lin_add(mut e, linearize(t.args[0])!)
+			lin_add(mut e, lin_neg(linearize(t.args[1])!))
+			return normalize_linear(e)
+		}
 		else {
 			return error('expected an arithmetic atom')
 		}
@@ -1551,15 +1574,27 @@ pub fn bool_atom_key(name string) string {
 
 // arith_atom_key is the canonical name of an arithmetic atom, shared by the
 // frontend (to declare variables) and the kernel (to look them up).
+pub fn is_real_atom(t Term) bool {
+	return t.kind == .real_le || t.kind == .real_lt
+}
+
+pub fn is_strict_atom(t Term) bool {
+	return t.kind == .real_lt
+}
+
 pub fn arith_atom_key(t Term) !string {
 	e := atom_ineq(t)!
 	mut names := e.coeffs.keys()
 	names.sort()
-	mut out := 'a;'
+	// the tag separates integer from real atoms, and strict from non-strict
+	mut out := if is_real_atom(t) { 'r;' } else { 'i;' }
 	for n in names {
 		out += '${e.coeffs[n]};${n};'
 	}
 	out += '${e.constant}'
+	if is_strict_atom(t) {
+		out += ';s'
+	}
 	return out
 }
 
@@ -1570,6 +1605,8 @@ pub:
 	var_id   int
 	coeffs   map[string]int
 	constant int
+	strict   bool // the inequality is `< 0`, not `<= 0`
+	real     bool // the atom came from the Real sort
 }
 
 struct AtomCollector {
@@ -1579,7 +1616,7 @@ mut:
 }
 
 fn (mut c AtomCollector) collect(t Term, atom_vars map[string]int) ! {
-	if t.kind == .int_le || t.kind == .int_lt {
+	if t.kind == .int_le || t.kind == .int_lt || t.kind == .real_le || t.kind == .real_lt {
 		key := arith_atom_key(t)!
 		if key !in atom_vars {
 			return error('arithmetic atom `${key}` is not declared')
@@ -1592,6 +1629,8 @@ fn (mut c AtomCollector) collect(t Term, atom_vars map[string]int) ! {
 				var_id:   id
 				coeffs:   e.coeffs
 				constant: e.constant
+				strict:   is_strict_atom(t)
+				real:     is_real_atom(t)
 			}
 		}
 		return
@@ -1642,6 +1681,7 @@ pub fn check_farkas(atoms []TheoryAtom, step FarkasStep) !bool {
 	}
 	mut total := map[string]int{}
 	mut constant := 0
+	mut strict := false
 	mut used := map[int]bool{}
 	for i, lit in step.lits {
 		coef := step.coeffs[i]
@@ -1658,17 +1698,31 @@ pub fn check_farkas(atoms []TheoryAtom, step FarkasStep) !bool {
 		}
 		entry := table[v]
 		if lit > 0 {
-			// atom false: 0 < e, that is 1 - e <= 0
-			for name, c in entry.coeffs {
-				total[name] += -c * coef
+			if entry.real {
+				// atom false: e >= 0, that is -e <= 0, strict if the atom was <=
+				for name, c in entry.coeffs {
+					total[name] += -c * coef
+				}
+				constant += -entry.constant * coef
+				if !entry.strict {
+					strict = true
+				}
+			} else {
+				// atom false over integers: e > 0, that is 1 - e <= 0
+				for name, c in entry.coeffs {
+					total[name] += -c * coef
+				}
+				constant += (1 - entry.constant) * coef
 			}
-			constant += (1 - entry.constant) * coef
 		} else {
-			// atom true: e <= 0
+			// atom true: e <= 0, or e < 0 when strict
 			for name, c in entry.coeffs {
 				total[name] += c * coef
 			}
 			constant += entry.constant * coef
+			if entry.strict {
+				strict = true
+			}
 		}
 	}
 	for name, c in total {
@@ -1676,10 +1730,10 @@ pub fn check_farkas(atoms []TheoryAtom, step FarkasStep) !bool {
 			return error('step ${step.id}: variable `${name}` does not cancel')
 		}
 	}
-	if constant <= 0 {
-		return error('step ${step.id}: combination is not contradictory')
+	if constant > 0 || (constant == 0 && strict) {
+		return true
 	}
-	return true
+	return error('step ${step.id}: combination is not contradictory')
 }
 
 // ProofStep is a unit-propagation step, a theory lemma, or a definition.

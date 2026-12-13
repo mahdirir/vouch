@@ -51,7 +51,8 @@ fn check_idl(atoms []kernel.TheoryAtom, model []int) CheckResult {
 	mut unsupported := false
 	for a in atoms {
 		val := model[a.var_id]
-		if val == 0 {
+		if val == 0 || a.real {
+			// real atoms (strict inequalities) go through Fourier-Motzkin
 			return undecided_result()
 		}
 		lit := if val == 1 { -a.var_id } else { a.var_id }
@@ -196,17 +197,28 @@ struct Ineq {
 	coeffs   map[string]int
 	constant int
 	cert     map[int]int
+	strict   bool
 }
 
 fn ineq_from_atom(a kernel.TheoryAtom, val int) Ineq {
 	mut coeffs := map[string]int{}
 	mut constant := 0
+	mut strict := false
 	if val == 1 {
 		for name, c in a.coeffs {
 			coeffs[name] = c
 		}
 		constant = a.constant
+		strict = a.strict
+	} else if a.real {
+		// real atom false: e >= 0, that is -e <= 0, strict if the atom was <=
+		for name, c in a.coeffs {
+			coeffs[name] = -c
+		}
+		constant = -a.constant
+		strict = !a.strict
 	} else {
+		// integer atom false: e > 0, that is 1 - e <= 0
 		for name, c in a.coeffs {
 			coeffs[name] = -c
 		}
@@ -218,6 +230,7 @@ fn ineq_from_atom(a kernel.TheoryAtom, val int) Ineq {
 		coeffs:   coeffs
 		constant: constant
 		cert:     cert
+		strict:   strict
 	}
 }
 
@@ -246,6 +259,7 @@ fn combine(p Ineq, kp int, n Ineq, kn int) Ineq {
 		coeffs:   clean
 		constant: p.constant * kp + n.constant * kn
 		cert:     cert
+		strict:   p.strict || n.strict
 	}
 }
 
@@ -324,7 +338,7 @@ fn fm_run(ineqs []Ineq, cap int) FmResult {
 				cn := -n.coeffs[best]
 				combined := combine(p, cn, n, cp)
 				if combined.coeffs.len == 0 {
-					if combined.constant > 0 {
+					if combined.constant > 0 || (combined.constant == 0 && combined.strict) {
 						return FmResult{
 							status: .conflict
 							cert:   combined.cert
@@ -346,7 +360,7 @@ fn fm_run(ineqs []Ineq, cap int) FmResult {
 		cur = next.clone()
 	}
 	for ineq in cur {
-		if ineq.constant > 0 {
+		if ineq.constant > 0 || (ineq.constant == 0 && ineq.strict) {
 			return FmResult{
 				status: .conflict
 				cert:   ineq.cert
@@ -373,12 +387,20 @@ fn fm_run(ineqs []Ineq, cap int) FmResult {
 				rest += co * (values[other] or { 0 })
 			}
 			if c > 0 {
-				b := floor_div(-rest, c)
+				b := if ineq.strict {
+					floor_div(-rest - 1, c)
+				} else {
+					floor_div(-rest, c)
+				}
 				if b < hi {
 					hi = b
 				}
 			} else {
-				b := ceil_div(rest, -c)
+				b := if ineq.strict {
+					ceil_div(rest + 1, -c)
+				} else {
+					ceil_div(rest, -c)
+				}
 				if b > lo {
 					lo = b
 				}
@@ -441,7 +463,7 @@ fn check_fm(atoms []kernel.TheoryAtom, model []int) CheckResult {
 				for name, c in a.coeffs {
 					sum += c * (res.model[name] or { 0 })
 				}
-				holds := sum <= 0
+				holds := if a.real && a.strict { sum < 0 } else { sum <= 0 }
 				if (holds && model[a.var_id] != 1) || (!holds && model[a.var_id] != -1) {
 					return undecided_result()
 				}

@@ -57,7 +57,7 @@ fn test_parse_int_script() {
 	vars := script.atom_vars() or { panic('${err}') }
 	mut arith := 0
 	for key in vars.keys() {
-		if key.starts_with('a;') {
+		if key.starts_with('i;') {
 			arith++
 		}
 	}

@@ -6,6 +6,7 @@ pub enum SortKind {
 	bool_sort
 	bv_sort
 	int_sort
+	real_sort
 	uf_sort
 }
 
@@ -54,7 +55,7 @@ mut:
 }
 
 fn (mut a AtomVars) collect(t kernel.Term) ! {
-	if t.kind == .int_le || t.kind == .int_lt {
+	if t.kind == .int_le || t.kind == .int_lt || t.kind == .real_le || t.kind == .real_lt {
 		key := kernel.arith_atom_key(t)!
 		if key !in a.vars {
 			a.vars[key] = a.next
@@ -95,8 +96,8 @@ pub fn (s Script) atom_vars() !map[string]int {
 					a.next++
 				}
 			}
-			.int_sort {
-				// integers have no atom of their own; their comparisons do
+			.int_sort, .real_sort {
+				// numbers have no atom of their own; their comparisons do
 			}
 		}
 	}
@@ -127,6 +128,12 @@ fn parse_sort(s Sexp) !Sort {
 		if s.val == 'Int' {
 			return Sort{
 				kind:  .int_sort
+				width: 0
+			}
+		}
+		if s.val == 'Real' {
+			return Sort{
+				kind:  .real_sort
 				width: 0
 			}
 		}
@@ -341,8 +348,24 @@ fn bv_hex(text string) !kernel.Term {
 	return kernel.bv_const_bits(bits)
 }
 
+fn contains_real(t kernel.Term, decls []Decl) bool {
+	if t.kind == .int_var {
+		for d in decls {
+			if d.name == t.name && d.kind == .real_sort {
+				return true
+			}
+		}
+	}
+	for a in t.args {
+		if contains_real(a, decls) {
+			return true
+		}
+	}
+	return false
+}
+
 // eq_term builds the equality of two terms according to their sort.
-fn eq_term(a kernel.Term, b kernel.Term) kernel.Term {
+fn eq_term(a kernel.Term, b kernel.Term, decls []Decl) kernel.Term {
 	if kernel.is_bool(a) && kernel.is_bool(b) {
 		return kernel.iff(a, b)
 	}
@@ -350,6 +373,9 @@ fn eq_term(a kernel.Term, b kernel.Term) kernel.Term {
 		return kernel.uf_eq(a, b)
 	}
 	if kernel.is_int(a) || kernel.is_int(b) {
+		if contains_real(a, decls) || contains_real(b, decls) {
+			return kernel.conj([kernel.real_le(a, b), kernel.real_le(b, a)])
+		}
 		return kernel.conj([kernel.int_le(a, b), kernel.int_le(b, a)])
 	}
 	return kernel.bv_eq(a, b)
@@ -383,7 +409,7 @@ fn term_of(s Sexp, ctx TermCtx) !kernel.Term {
 				match d.kind {
 					.bool_sort { return kernel.atom(s.val) }
 					.bv_sort { return kernel.bv_var(s.val, d.width) }
-					.int_sort { return kernel.int_var(s.val) }
+					.int_sort, .real_sort { return kernel.int_var(s.val) }
 					.uf_sort { return kernel.uf_app(s.val, []Term{}) }
 				}
 			}
@@ -541,7 +567,7 @@ fn term_of(s Sexp, ctx TermCtx) !kernel.Term {
 			}
 			mut parts := []kernel.Term{}
 			for i in 0 .. args.len - 1 {
-				parts << eq_term(args[i], args[i + 1])
+				parts << eq_term(args[i], args[i + 1], ctx.decls)
 			}
 			if parts.len == 1 {
 				return parts[0]
@@ -555,7 +581,7 @@ fn term_of(s Sexp, ctx TermCtx) !kernel.Term {
 			mut parts := []kernel.Term{}
 			for i in 0 .. args.len {
 				for j in i + 1 .. args.len {
-					parts << kernel.neg(eq_term(args[i], args[j]))
+					parts << kernel.neg(eq_term(args[i], args[j], ctx.decls))
 				}
 			}
 			return kernel.conj(parts)
@@ -591,11 +617,17 @@ fn term_of(s Sexp, ctx TermCtx) !kernel.Term {
 			if args.len != 2 {
 				return error('< expects 2 arguments')
 			}
+			if contains_real(args[0], ctx.decls) || contains_real(args[1], ctx.decls) {
+				return kernel.real_lt(args[0], args[1])
+			}
 			return kernel.int_lt(args[0], args[1])
 		}
 		'<=' {
 			if args.len != 2 {
 				return error('<= expects 2 arguments')
+			}
+			if contains_real(args[0], ctx.decls) || contains_real(args[1], ctx.decls) {
+				return kernel.real_le(args[0], args[1])
 			}
 			return kernel.int_le(args[0], args[1])
 		}
@@ -603,11 +635,17 @@ fn term_of(s Sexp, ctx TermCtx) !kernel.Term {
 			if args.len != 2 {
 				return error('> expects 2 arguments')
 			}
+			if contains_real(args[0], ctx.decls) || contains_real(args[1], ctx.decls) {
+				return kernel.real_lt(args[1], args[0])
+			}
 			return kernel.int_lt(args[1], args[0])
 		}
 		'>=' {
 			if args.len != 2 {
 				return error('>= expects 2 arguments')
+			}
+			if contains_real(args[0], ctx.decls) || contains_real(args[1], ctx.decls) {
+				return kernel.real_le(args[1], args[0])
 			}
 			return kernel.int_le(args[1], args[0])
 		}
