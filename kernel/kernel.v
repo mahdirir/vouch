@@ -82,6 +82,7 @@ pub enum TermKind {
 	uf_eq
 	real_le
 	real_lt
+	rat_const
 }
 
 pub struct Term {
@@ -530,6 +531,17 @@ pub fn real_lt(a Term, b Term) Term {
 		kind: .real_lt
 		name: ''
 		args: [a, b]
+	}
+}
+
+// rat_const is the exact rational num/den (den > 0).
+pub fn rat_const(num int, den int) Term {
+	return Term{
+		kind:  .rat_const
+		name:  ''
+		args:  []Term{}
+		value: num
+		hi:    den
 	}
 }
 
@@ -1538,28 +1550,119 @@ pub fn linearize(t Term) !LinearExpr {
 	}
 }
 
-// atom_ineq returns `e <= 0` for an arithmetic atom. For integers,
-// `a < b` is `a - b + 1 <= 0`.
+fn gcd(a int, b int) int {
+	mut x := a
+	mut y := b
+	for y != 0 {
+		tmp := x % y
+		x = y
+		y = tmp
+	}
+	return if x < 0 { -x } else { x }
+}
+
+fn lcm(a int, b int) int {
+	if a == 0 || b == 0 {
+		return 1
+	}
+	return a / gcd(a, b) * b
+}
+
+// decimal_scale is the least common multiple of the rational denominators in t.
+fn decimal_scale(t Term) int {
+	mut s := 1
+	if t.kind == .rat_const && t.hi > 0 {
+		s = lcm(s, t.hi)
+	}
+	for a in t.args {
+		s = lcm(s, decimal_scale(a))
+	}
+	return s
+}
+
+// lin_scaled is linearize multiplied by `k`, where k is a multiple of every
+// rational denominator, so rational constants stay exact integers.
+fn lin_scaled(t Term, k int) !LinearExpr {
+	match t.kind {
+		.int_const {
+			return LinearExpr{
+				coeffs:   map[string]int{}
+				constant: t.value * k
+			}
+		}
+		.rat_const {
+			if t.hi <= 0 || k % t.hi != 0 {
+				return error('invalid rational constant')
+			}
+			return LinearExpr{
+				coeffs:   map[string]int{}
+				constant: t.value * (k / t.hi)
+			}
+		}
+		.int_var {
+			mut m := map[string]int{}
+			m[t.name] = k
+			return LinearExpr{
+				coeffs:   m
+				constant: 0
+			}
+		}
+		.int_add {
+			mut e := LinearExpr{
+				coeffs:   map[string]int{}
+				constant: 0
+			}
+			for a in t.args {
+				lin_add(mut e, lin_scaled(a, k)!)
+			}
+			return e
+		}
+		.int_neg {
+			return lin_neg(lin_scaled(t.args[0], k)!)
+		}
+		.int_mul {
+			mut factor := 1
+			mut rest := Term{}
+			mut have := false
+			for a in t.args {
+				if a.kind == .int_const {
+					factor *= a.value
+				} else if have {
+					return error('nonlinear multiplication is not supported')
+				} else {
+					rest = a
+					have = true
+				}
+			}
+			if !have {
+				return LinearExpr{
+					coeffs:   map[string]int{}
+					constant: factor * k
+				}
+			}
+			return lin_scaled(rest, k * factor)
+		}
+		else {
+			return error('expected a linear integer term')
+		}
+	}
+}
+
+// atom_ineq returns `e <= 0` for an arithmetic atom, scaled to clear decimal
+// denominators. For integers, `a < b` is `a - b + 1 <= 0`.
 pub fn atom_ineq(t Term) !LinearExpr {
 	mut e := LinearExpr{
 		coeffs:   map[string]int{}
 		constant: 0
 	}
 	match t.kind {
-		.int_le {
-			lin_add(mut e, linearize(t.args[0])!)
-			lin_add(mut e, lin_neg(linearize(t.args[1])!))
-			return normalize_linear(e)
-		}
-		.int_lt {
-			lin_add(mut e, linearize(t.args[0])!)
-			lin_add(mut e, lin_neg(linearize(t.args[1])!))
-			e.constant += 1
-			return normalize_linear(e)
-		}
-		.real_le, .real_lt {
-			lin_add(mut e, linearize(t.args[0])!)
-			lin_add(mut e, lin_neg(linearize(t.args[1])!))
+		.int_le, .int_lt, .real_le, .real_lt {
+			scale := lcm(decimal_scale(t.args[0]), decimal_scale(t.args[1]))
+			lin_add(mut e, lin_scaled(t.args[0], scale)!)
+			lin_add(mut e, lin_neg(lin_scaled(t.args[1], scale)!))
+			if t.kind == .int_lt {
+				e.constant += scale
+			}
 			return normalize_linear(e)
 		}
 		else {

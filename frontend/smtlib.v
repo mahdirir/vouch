@@ -310,6 +310,40 @@ fn is_numeral(text string) bool {
 	return true
 }
 
+struct Decimal {
+	num int
+	den int
+}
+
+// parse_decimal reads exact decimal literals like 3.5 or -0.25.
+fn parse_decimal(text string) ?Decimal {
+	if !text.contains('.') {
+		return none
+	}
+	neg := text.starts_with('-')
+	body := if neg { text[1..] } else { text }
+	parts := body.split('.')
+	if parts.len != 2 || !is_numeral(parts[0]) || !is_numeral(parts[1]) || parts[1].len == 0 {
+		return none
+	}
+	mut den := 1
+	for _ in 0 .. parts[1].len {
+		den *= 10
+	}
+	num := parts[0].int() * den + parts[1].int()
+	return if neg {
+		Decimal{
+			num: -num
+			den: den
+		}
+	} else {
+		Decimal{
+			num: num
+			den: den
+		}
+	}
+}
+
 fn bv_binary(text string) !kernel.Term {
 	mut bits := []int{cap: text.len - 2}
 	for k in 0 .. text.len - 2 {
@@ -349,6 +383,9 @@ fn bv_hex(text string) !kernel.Term {
 }
 
 fn contains_real(t kernel.Term, decls []Decl) bool {
+	if t.kind == .rat_const {
+		return true
+	}
 	if t.kind == .int_var {
 		for d in decls {
 			if d.name == t.name && d.kind == .real_sort {
@@ -400,6 +437,9 @@ fn term_of(s Sexp, ctx TermCtx) !kernel.Term {
 		}
 		if s.val.starts_with('-') && is_numeral(s.val[1..]) {
 			return kernel.int_const(s.val.int())
+		}
+		if d := parse_decimal(s.val) {
+			return kernel.rat_const(d.num, d.den)
 		}
 		if s.val in ctx.env {
 			return ctx.env[s.val]

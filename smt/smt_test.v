@@ -214,6 +214,23 @@ fn test_real_strict_sat() {
 	assert out.status == .sat
 }
 
+fn test_real_decimal_unsat() {
+	check_unsat('(declare-const x Real)
+(assert (< x 3.5))
+(assert (>= x 4))
+')
+}
+
+fn test_real_decimal_sat() {
+	out := solve('(declare-const x Real)
+(assert (< x 3.5))
+(assert (> x 0))
+') or {
+		panic('${err}')
+	}
+	assert out.status == .sat
+}
+
 fn test_arrays_new_terms_are_created() {
 	// select(a, j) never appears in the input; the engine must create it to
 	// derive the contradiction.

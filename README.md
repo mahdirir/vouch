@@ -18,7 +18,7 @@ uninterpreted functions and arrays, each with kernel-checked proofs.
 - [x] Bit-blasting and QF_BV core operators (kernel-checked: arithmetic, division, shifts, rotates, signed comparisons, extend/repeat)
 - [x] Integer arithmetic with kernel-checked Farkas lemmas: difference logic decided exactly, general linear arithmetic by Fourier-Motzkin (may answer `unknown`)
 - [x] Uninterpreted functions (`QF_UF`) with kernel-checked congruence lemmas
-- [x] Real arithmetic with strict inequalities and kernel-checked Farkas lemmas (integer-valued expressions; decimal literals not yet)
+- [x] Real arithmetic with strict inequalities, decimal literals, and kernel-checked Farkas lemmas
 - [x] Arrays (read-over-write, store-over-store) with kernel-checked axiom lemmas; incomplete (no extensionality yet)
 - [x] Incremental scripts: `push` / `pop` and multiple `check-sat`
 - [x] V assertion checking with `vcheck` (branches, loops with invariants, inlined or UF-modeled calls)
