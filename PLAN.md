@@ -75,7 +75,10 @@ Rules:
   terms and atoms through definitional certificate steps. Extensionality is not
   implemented, and Int-indexed instances stay `unknown` until arithmetic and UF
   share equalities (Nelson-Oppen).
-- Quantifiers are not implemented yet.
+- Quantifiers: the kernel has quantified terms and capture-avoiding
+  substitution. Still missing: a certificate mechanism to declare the atoms
+  instantiation creates (arithmetic atoms, not just equalities) and an
+  instantiation term universe shared with the engine.
 - vcheck (the V front end) handles integer code with `assert`, assignments,
   if/else and `for cond` loops whose invariants are asserts before the loop.
   Straight-line calls are inlined; other calls are modeled as uninterpreted
