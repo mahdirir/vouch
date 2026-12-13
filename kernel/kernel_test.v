@@ -518,3 +518,29 @@ fn test_farkas_strict() {
 		coeffs: [1, 1]
 	}) or { false }) == false
 }
+
+fn test_quantifier_terms() {
+	q := forall('x', int_le(int_var('x'), int_const(3)))
+	assert q.kind == .forall
+	assert q.name == 'x'
+	inst := subst(q.args[0], 'x', int_const(5))
+	assert inst.kind == .int_le
+	assert inst.args[0].kind == .int_const
+	assert inst.args[0].value == 5
+	// a shadowing binder stops the substitution
+	q2 := forall('x', forall('x', int_le(int_var('x'), int_const(3))))
+	inner := subst(q2.args[0], 'x', int_const(5))
+	assert inner.kind == .forall
+	assert inner.args[0].kind == .int_le
+}
+
+fn test_subst_avoids_capture() {
+	q := forall('y', int_le(int_var('x'), int_var('y')))
+	r := subst(q, 'x', int_var('y'))
+	// the binder is renamed so the replacement stays free
+	assert r.kind == .forall
+	assert r.name == 'y!0'
+	assert r.args[0].kind == .int_le
+	assert r.args[0].args[0].name == 'y'
+	assert r.args[0].args[1].name == 'y!0'
+}

@@ -84,6 +84,8 @@ pub enum TermKind {
 	real_lt
 	rat_const
 	int_ite
+	forall
+	exists
 }
 
 pub struct Term {
@@ -560,7 +562,8 @@ pub fn rat_const(num int, den int) Term {
 pub fn is_bool(t Term) bool {
 	match t.kind {
 		.atom, .const_true, .const_false, .neg, .conj, .disj, .implies, .iff, .ite, .bv_eq,
-		.bv_ult, .bv_ule, .bv_slt, .bv_sle, .int_le, .int_lt, .real_le, .real_lt {
+		.bv_ult, .bv_ule, .bv_slt, .bv_sle, .int_le, .int_lt, .real_le, .real_lt, .forall,
+		.exists {
 			return true
 		}
 		else {
@@ -2157,6 +2160,109 @@ pub fn check_proof_with_eqs(cnf [][]int, atoms []TheoryAtom, eqs []TheoryEq, ste
 		}
 	}
 	return error('proof does not derive the empty clause')
+}
+
+// --- Quantifiers -----------------------------------------------------------
+//
+// Quantified assertions are not encoded into CNF. The engine instantiates them
+// with ground terms, and every instance is a checked proof step. Sorts are not
+// tracked: a bound variable is just a name.
+
+pub fn forall(bound string, body Term) Term {
+	return Term{
+		kind: .forall
+		name: bound
+		args: [body]
+	}
+}
+
+pub fn exists(bound string, body Term) Term {
+	return Term{
+		kind: .exists
+		name: bound
+		args: [body]
+	}
+}
+
+fn is_var_leaf(t Term) bool {
+	return t.kind == .atom || t.kind == .int_var || t.kind == .bv_var
+}
+
+fn var_occurs(t Term, name string) bool {
+	if is_var_leaf(t) && t.name == name {
+		return true
+	}
+	for a in t.args {
+		if var_occurs(a, name) {
+			return true
+		}
+	}
+	return false
+}
+
+fn rebuild_term(t Term, args []Term) Term {
+	return Term{
+		kind:  t.kind
+		name:  t.name
+		args:  args
+		width: t.width
+		value: t.value
+		hi:    t.hi
+		lo:    t.lo
+		bits:  t.bits.clone()
+	}
+}
+
+struct Subster {
+mut:
+	counter int
+}
+
+fn (mut s Subster) subst(t Term, name string, replacement Term) Term {
+	match t.kind {
+		.forall, .exists {
+			if t.name == name {
+				// shadowed
+				return t
+			}
+			if var_occurs(replacement, t.name) {
+				// alpha-rename the binder to a fresh name first
+				mut fresh := '${t.name}!${s.counter}'
+				s.counter++
+				for var_occurs(replacement, fresh) || fresh == name {
+					fresh = '${t.name}!${s.counter}'
+					s.counter++
+				}
+				renamed := s.subst(t.args[0], t.name, int_var(fresh))
+				return Term{
+					kind:  t.kind
+					name:  fresh
+					args:  [s.subst(renamed, name, replacement)]
+					width: 0
+					value: 0
+					hi:    0
+					lo:    0
+				}
+			}
+			return rebuild_term(t, [s.subst(t.args[0], name, replacement)])
+		}
+		else {
+			if is_var_leaf(t) && t.name == name {
+				return replacement
+			}
+			mut args := []Term{cap: t.args.len}
+			for a in t.args {
+				args << s.subst(a, name, replacement)
+			}
+			return rebuild_term(t, args)
+		}
+	}
+}
+
+// subst replaces free occurrences of `name`, avoiding capture.
+pub fn subst(t Term, name string, replacement Term) Term {
+	mut s := Subster{}
+	return s.subst(t, name, replacement)
 }
 
 // --- Arrays ----------------------------------------------------------------
