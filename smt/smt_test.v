@@ -246,6 +246,19 @@ fn test_real_decimal_sat() {
 	assert out.status == .sat
 }
 
+fn test_real_rational_model() {
+	// 2x = 1 has no integer solution; the witness is x = 1/2.
+	out := solve('(declare-const x Real)
+(assert (= (* 2 x) 1))
+') or {
+		panic('${err}')
+	}
+	assert out.status == .sat
+	assert out.scale == 2
+	assert out.ints['x'] == 1
+	assert out.model_str() == '(x 1/2)'
+}
+
 fn test_arrays_new_terms_are_created() {
 	// select(a, j) never appears in the input; the engine must create it to
 	// derive the contradiction.

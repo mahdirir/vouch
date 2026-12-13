@@ -13,6 +13,7 @@ pub:
 	decls  []frontend.Decl
 	vars   map[string]int
 	ints   map[string]int
+	scale  int = 1 // integer model values are ints[name] / scale
 }
 
 // model_str renders a satisfying assignment in SMT-LIB style.
@@ -38,7 +39,13 @@ pub fn (o SmtOutcome) model_str() string {
 			}
 			.int_sort, .real_sort {
 				if d.name in o.ints {
-					out += '(${d.name} ${o.ints[d.name]}) '
+					val := o.ints[d.name]
+					if o.scale == 1 {
+						out += '(${d.name} ${val}) '
+					} else {
+						g := gcd_abs(val, o.scale)
+						out += '(${d.name} ${val / g}/${o.scale / g}) '
+					}
 				}
 			}
 			.uf_sort {
@@ -126,6 +133,7 @@ fn solve_query(assertions []kernel.Term, vars map[string]int, decls []frontend.D
 							decls:  decls
 							vars:   vars
 							ints:   tres.ints
+							scale:  tres.scale
 						}
 					}
 					.undecided {
@@ -172,4 +180,15 @@ pub fn check_proof(text string, proof_text string) !bool {
 	eqs := kernel.theory_eqs(assertions, vars)!
 	steps := kernel.parse_proof(proof_text)!
 	return kernel.check_proof_with_eqs(clauses, atoms, eqs, steps)
+}
+
+fn gcd_abs(a int, b int) int {
+	mut x := if a < 0 { -a } else { a }
+	mut y := if b < 0 { -b } else { b }
+	for y != 0 {
+		t := x % y
+		x = y
+		y = t
+	}
+	return if x == 0 { 1 } else { x }
 }

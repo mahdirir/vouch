@@ -14,6 +14,7 @@ pub:
 	lits   []int
 	coeffs []int
 	ints   map[string]int
+	scale  int = 1 // model values are ints[name] / scale
 }
 
 struct Edge {
@@ -189,6 +190,7 @@ struct FmResult {
 	status FmStatus
 	cert   map[int]int
 	model  map[string]int
+	scale  int = 1
 }
 
 // Ineq is `sum(coeffs[x] * x) + constant <= 0`, carrying the multipliers of
@@ -281,7 +283,7 @@ fn ceil_div(a int, b int) int {
 
 const fm_big = 1 << 62
 
-fn fm_run(ineqs []Ineq, cap int) FmResult {
+fn fm_run(ineqs []Ineq, cap int, scale int) FmResult {
 	mut cur := ineqs.clone()
 	mut snapshots := [][]Ineq{}
 	mut eliminated := []string{}
@@ -386,20 +388,22 @@ fn fm_run(ineqs []Ineq, cap int) FmResult {
 				}
 				rest += co * (values[other] or { 0 })
 			}
+			// the model is y = scale * x, so bounds solve c*y + scale*rest
+			scaled_rest := rest * scale
 			if c > 0 {
 				b := if ineq.strict {
-					floor_div(-rest - 1, c)
+					floor_div(-scaled_rest - 1, c)
 				} else {
-					floor_div(-rest, c)
+					floor_div(-scaled_rest, c)
 				}
 				if b < hi {
 					hi = b
 				}
 			} else {
 				b := if ineq.strict {
-					ceil_div(rest + 1, -c)
+					ceil_div(scaled_rest + 1, -c)
 				} else {
-					ceil_div(rest, -c)
+					ceil_div(scaled_rest, -c)
 				}
 				if b > lo {
 					lo = b
@@ -425,60 +429,98 @@ fn fm_run(ineqs []Ineq, cap int) FmResult {
 		status: .feasible
 		cert:   map[int]int{}
 		model:  values
+		scale:  scale
 	}
+}
+
+// verify_scaled_model checks a candidate y = scale * x exactly against every
+// atom, in integers.
+fn verify_scaled_model(atoms []kernel.TheoryAtom, model []int, values map[string]int, scale int) bool {
+	for a in atoms {
+		mut sum := 0
+		for name, c in a.coeffs {
+			sum += c * (values[name] or { 0 })
+		}
+		total := sum + scale * a.constant
+		if model[a.var_id] == 1 {
+			if a.real && a.strict {
+				if total >= 0 {
+					return false
+				}
+			} else if total > 0 {
+				return false
+			}
+		} else {
+			if a.real {
+				if a.strict {
+					if total <= 0 {
+						return false
+					}
+				} else if total < 0 {
+					return false
+				}
+			} else if total < 1 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 fn check_fm(atoms []kernel.TheoryAtom, model []int) CheckResult {
 	mut ineqs := []Ineq{}
+	mut all_real := true
 	for a in atoms {
 		val := model[a.var_id]
 		if val == 0 {
 			return undecided_result()
 		}
+		if !a.real {
+			all_real = false
+		}
 		ineqs << ineq_from_atom(a, val)
 	}
-	res := fm_run(ineqs, 3000)
-	match res.status {
-		.conflict {
-			mut lits := []int{}
-			mut coeffs := []int{}
-			mut ids := res.cert.keys()
-			ids.sort()
-			for id in ids {
-				val := model[id]
-				lits << if val == 1 { -id } else { id }
-				coeffs << res.cert[id]
-			}
-			return CheckResult{
-				status: .conflict
-				lits:   lits
-				coeffs: coeffs
-				ints:   map[string]int{}
-			}
-		}
-		.feasible {
-			// Never claim a model without checking it against every atom.
-			for a in atoms {
-				mut sum := a.constant
-				for name, c in a.coeffs {
-					sum += c * (res.model[name] or { 0 })
+	// An integer witness is tried first; purely real systems may only have a
+	// rational one, so retry with scaled denominators and verify exactly.
+	mut scales := [1]
+	if all_real {
+		scales = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024]
+	}
+	for scale in scales {
+		res := fm_run(ineqs, 3000, scale)
+		match res.status {
+			.conflict {
+				mut lits := []int{}
+				mut coeffs := []int{}
+				mut ids := res.cert.keys()
+				ids.sort()
+				for id in ids {
+					val := model[id]
+					lits << if val == 1 { -id } else { id }
+					coeffs << res.cert[id]
 				}
-				holds := if a.real && a.strict { sum < 0 } else { sum <= 0 }
-				if (holds && model[a.var_id] != 1) || (!holds && model[a.var_id] != -1) {
-					return undecided_result()
+				return CheckResult{
+					status: .conflict
+					lits:   lits
+					coeffs: coeffs
+					ints:   map[string]int{}
 				}
 			}
-			return CheckResult{
-				status: .ok
-				lits:   []int{}
-				coeffs: []int{}
-				ints:   res.model
+			.feasible {
+				if verify_scaled_model(atoms, model, res.model, scale) {
+					return CheckResult{
+						status: .ok
+						lits:   []int{}
+						coeffs: []int{}
+						ints:   res.model
+						scale:  scale
+					}
+				}
 			}
-		}
-		.gave_up {
-			return undecided_result()
+			.gave_up {}
 		}
 	}
+	return undecided_result()
 }
 
 // check_theory decides an atom assignment: uninterpreted equalities by

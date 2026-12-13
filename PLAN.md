@@ -63,8 +63,9 @@ Rules:
   arithmetic goes through Fourier-Motzkin with Farkas certificates, so it is
   sound but incomplete on integers: cases that need cuts end in `unknown`,
   never in a wrong answer. Nonlinear terms are rejected.
-- `Real` is supported with strict inequalities and decimal literals, but models
-  are integer witnesses, so purely rational solutions can answer `unknown`.
+- `Real` is supported with strict inequalities and decimal literals. Models may
+  be rational witnesses (a scaled integer point, verified exactly); a solution
+  that needs a denominator above 1024 can still answer `unknown`.
 - Next milestones: LRAT deletions for bounded checker memory, a simplex-based
   LIA/LRA solver with cuts, and quantifiers.
 - Uninterpreted functions are supported, but sorts are not checked. Equality
