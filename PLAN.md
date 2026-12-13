@@ -110,9 +110,10 @@ These numbers are after switching hint generation to occurrence-list
 propagation; the remaining gap to a mature CDCL is in the search heuristics.
 
 Tried and rejected: LBD-based clause deletion (delete half, then a tuned
-third). It was a wash or worse on this engine (random-3sat n=200: 96 s without,
-163 s then 104 s with), so it was reverted. Revisit together with dynamic
-restarts, not before.
+third; random-3sat n=200: 96 s without, 163 s then 104 s with) and LBD-driven
+restarts (n=150: 0.62 s with fixed restarts, 0.77 s with LBD restarts). Both
+were reverted. The cheap heuristics have hit their limit; the next real engine
+wins are structural (incremental solving, inprocessing), not more tuning.
 
 ## Ranked backlog (research pass)
 
