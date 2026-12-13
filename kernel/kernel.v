@@ -83,6 +83,7 @@ pub enum TermKind {
 	real_le
 	real_lt
 	rat_const
+	int_ite
 }
 
 pub struct Term {
@@ -534,6 +535,16 @@ pub fn real_lt(a Term, b Term) Term {
 	}
 }
 
+// int_ite is the integer-valued conditional `if c then a else b`. It is not
+// part of the linear language: a frontend must expand it before encoding.
+pub fn int_ite(c Term, a Term, b Term) Term {
+	return Term{
+		kind: .int_ite
+		name: ''
+		args: [c, a, b]
+	}
+}
+
 // rat_const is the exact rational num/den (den > 0).
 pub fn rat_const(num int, den int) Term {
 	return Term{
@@ -558,10 +569,10 @@ pub fn is_bool(t Term) bool {
 	}
 }
 
-// is_int reports whether `t` denotes a linear integer term.
+// is_int reports whether `t` denotes an integer-valued term.
 pub fn is_int(t Term) bool {
 	match t.kind {
-		.int_const, .int_var, .int_add, .int_mul, .int_neg {
+		.int_const, .int_var, .int_add, .int_mul, .int_neg, .int_ite {
 			return true
 		}
 		else {

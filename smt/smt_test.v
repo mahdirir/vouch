@@ -176,6 +176,21 @@ fn test_arrays_sat() {
 	assert out.status == .sat
 }
 
+fn test_int_ite_solve() {
+	out := solve('(declare-const p Bool)
+(assert (= (ite p 1 2) 2))
+') or {
+		panic('${err}')
+	}
+	assert out.status == .sat
+	check_unsat('(declare-const p Bool)
+(assert (= (ite p 1 2) 3))
+')
+	check_unsat('(declare-const p Bool)
+(assert (> (+ 1 (ite p 3 5)) 6))
+')
+}
+
 fn test_arith_incomplete_is_unknown() {
 	// 2x = 1 has no integer solution; Fourier-Motzkin only sees the rationals,
 	// so the honest answer is unknown, not sat or unsat.

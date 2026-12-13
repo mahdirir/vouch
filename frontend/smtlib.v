@@ -610,9 +610,9 @@ fn term_of(s Sexp, ctx TermCtx) !kernel.Term {
 				parts << eq_term(args[i], args[i + 1], ctx.decls)
 			}
 			if parts.len == 1 {
-				return parts[0]
+				return expand_atom(parts[0], 0)!
 			}
-			return kernel.conj(parts)
+			return expand_atom(kernel.conj(parts), 0)!
 		}
 		'distinct' {
 			if args.len < 2 {
@@ -624,14 +624,15 @@ fn term_of(s Sexp, ctx TermCtx) !kernel.Term {
 					parts << kernel.neg(eq_term(args[i], args[j], ctx.decls))
 				}
 			}
-			return kernel.conj(parts)
+			return expand_atom(kernel.conj(parts), 0)!
 		}
 		'ite' {
 			if args.len != 3 {
 				return error('ite expects 3 arguments')
 			}
-			if kernel.is_int(args[1]) || kernel.is_int(args[2]) {
-				return error('ite over Int is not supported yet')
+			if kernel.is_int(args[1]) || kernel.is_int(args[2])
+				|| contains_real(args[1], ctx.decls) || contains_real(args[2], ctx.decls) {
+				return kernel.int_ite(args[0], args[1], args[2])
 			}
 			if kernel.is_bool(args[1]) {
 				return kernel.ite(args[0], args[1], args[2])
@@ -658,36 +659,36 @@ fn term_of(s Sexp, ctx TermCtx) !kernel.Term {
 				return error('< expects 2 arguments')
 			}
 			if contains_real(args[0], ctx.decls) || contains_real(args[1], ctx.decls) {
-				return kernel.real_lt(args[0], args[1])
+				return expand_atom(kernel.real_lt(args[0], args[1]), 0)!
 			}
-			return kernel.int_lt(args[0], args[1])
+			return expand_atom(kernel.int_lt(args[0], args[1]), 0)!
 		}
 		'<=' {
 			if args.len != 2 {
 				return error('<= expects 2 arguments')
 			}
 			if contains_real(args[0], ctx.decls) || contains_real(args[1], ctx.decls) {
-				return kernel.real_le(args[0], args[1])
+				return expand_atom(kernel.real_le(args[0], args[1]), 0)!
 			}
-			return kernel.int_le(args[0], args[1])
+			return expand_atom(kernel.int_le(args[0], args[1]), 0)!
 		}
 		'>' {
 			if args.len != 2 {
 				return error('> expects 2 arguments')
 			}
 			if contains_real(args[0], ctx.decls) || contains_real(args[1], ctx.decls) {
-				return kernel.real_lt(args[1], args[0])
+				return expand_atom(kernel.real_lt(args[1], args[0]), 0)!
 			}
-			return kernel.int_lt(args[1], args[0])
+			return expand_atom(kernel.int_lt(args[1], args[0]), 0)!
 		}
 		'>=' {
 			if args.len != 2 {
 				return error('>= expects 2 arguments')
 			}
 			if contains_real(args[0], ctx.decls) || contains_real(args[1], ctx.decls) {
-				return kernel.real_le(args[1], args[0])
+				return expand_atom(kernel.real_le(args[1], args[0]), 0)!
 			}
-			return kernel.int_le(args[1], args[0])
+			return expand_atom(kernel.int_le(args[1], args[0]), 0)!
 		}
 		'bvnot' {
 			if args.len != 1 {
@@ -751,4 +752,66 @@ fn term_of(s Sexp, ctx TermCtx) !kernel.Term {
 			return error('unsupported operator `${op}`')
 		}
 	}
+}
+
+// --- Expanding integer ite -------------------------------------------------
+//
+// The linear language has no ite, so a comparison containing one is expanded:
+//   A[ite(c, a, b)]  becomes  (c -> A[a]) and (not c -> A[b])
+// The expansion is bounded to keep pathological inputs from exploding.
+
+struct IteSplit {
+	cond   kernel.Term
+	then_t kernel.Term
+	else_t kernel.Term
+}
+
+fn rebuild(t kernel.Term, args []kernel.Term) kernel.Term {
+	return kernel.Term{
+		kind:  t.kind
+		name:  t.name
+		args:  args
+		width: t.width
+		value: t.value
+		hi:    t.hi
+		lo:    t.lo
+		bits:  t.bits
+	}
+}
+
+fn split_first_ite(t kernel.Term) ?IteSplit {
+	if t.kind == .int_ite {
+		return IteSplit{
+			cond:   t.args[0]
+			then_t: t.args[1]
+			else_t: t.args[2]
+		}
+	}
+	for i, a in t.args {
+		if split := split_first_ite(a) {
+			mut then_args := t.args.clone()
+			then_args[i] = split.then_t
+			mut else_args := t.args.clone()
+			else_args[i] = split.else_t
+			return IteSplit{
+				cond:   split.cond
+				then_t: rebuild(t, then_args)
+				else_t: rebuild(t, else_args)
+			}
+		}
+	}
+	return none
+}
+
+fn expand_atom(t kernel.Term, depth int) !kernel.Term {
+	if depth > 32 {
+		return error('too many ite expansions')
+	}
+	if split := split_first_ite(t) {
+		return kernel.conj([
+			kernel.disj([kernel.neg(split.cond), expand_atom(split.then_t, depth + 1)!]),
+			kernel.disj([split.cond, expand_atom(split.else_t, depth + 1)!]),
+		])
+	}
+	return t
 }

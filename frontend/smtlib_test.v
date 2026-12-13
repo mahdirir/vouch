@@ -170,6 +170,19 @@ fn test_bv_mul() {
 ').status == .unsat
 }
 
+fn test_int_ite_expands() {
+	// the integer ite is expanded into a case split before encoding
+	script := parse_script('(declare-const p Bool)
+(assert (= (ite p 1 2) 2))
+') or {
+		panic('${err}')
+	}
+	assert script.assertions.len == 1
+	assert script.assertions[0].kind == .conj
+	vars := script.atom_vars() or { panic('${err}') }
+	_ := kernel.encode(script.assertions, vars) or { panic('${err}') }
+}
+
 fn test_bv_shifts() {
 	assert solve_and_check('(assert (= (bvshl #b0011 #b0001) #b0110))').status == .sat
 	assert solve_and_check('(assert (not (= (bvshl #b0011 #b0001) #b0110)))').status == .unsat
