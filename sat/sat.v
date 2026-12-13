@@ -317,6 +317,7 @@ fn (mut s Cdcl) analyze(confl int) Analysis {
 		learned << lit
 	}
 	learned = normalize(learned)
+	learned = s.minimize(learned)
 	mut btlevel := 0
 	for lit in learned {
 		l := s.level[var_of(lit)]
@@ -329,6 +330,54 @@ fn (mut s Cdcl) analyze(confl int) Analysis {
 		btlevel: btlevel
 		uip:     uip
 	}
+}
+
+// minimize drops literals whose reason chains end only in other clause
+// literals or level-0 assignments, which shortens every learned clause.
+fn (mut s Cdcl) minimize(learned []int) []int {
+	if learned.len <= 1 {
+		return learned
+	}
+	mut in_clause := map[int]bool{}
+	for lit in learned {
+		in_clause[var_of(lit)] = true
+	}
+	mut out := []int{cap: learned.len}
+	out << learned[0]
+	for i in 1 .. learned.len {
+		if !s.redundant(learned[i], in_clause) {
+			out << learned[i]
+		}
+	}
+	return out
+}
+
+fn (mut s Cdcl) redundant(lit int, in_clause map[int]bool) bool {
+	mut seen := map[int]bool{}
+	for v, _ in in_clause {
+		seen[v] = true
+	}
+	mut stack := [lit]
+	for stack.len > 0 {
+		p := stack.pop()
+		reason := s.reason[var_of(p)]
+		if reason == 0 {
+			return false
+		}
+		clause := s.clauses[reason - 1]
+		for q in clause {
+			v := var_of(q)
+			if seen[v] || s.level[v] == 0 {
+				continue
+			}
+			if s.reason[v] == 0 {
+				return false
+			}
+			stack << q
+			seen[v] = true
+		}
+	}
+	return true
 }
 
 fn (mut s Cdcl) backtrack(level int) {

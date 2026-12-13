@@ -94,10 +94,15 @@ Pinned slices, same machine, same timeout, results committed here each phase.
 
 | Date | Slice | Vouch | Z3 | cvc5 | Notes |
 |---|---|---|---|---|---|
-| 2026-12-12 | php(5,4) / php(6,5) | 2 / 20 ms | n/a | n/a | `v run bench`; both unsat, proofs checked |
-| 2026-12-12 | random-3sat n=100 / 150 / 200 | 0.07 / 1.5 / 81 s | n/a | n/a | 4.26 clauses per var |
-| 2026-12-12 | bv-comm 8 / 16 | 69 / 218 ms | n/a | n/a | kernel-checked unsat |
-| 2026-12-12 | bv-add-zero 16 | 4 ms | n/a | n/a | kernel-checked unsat |
+| 2026-12-13 | php(5,4) / php(6,5) | 3 / 23 ms | n/a | n/a | `v run bench`; both unsat, proofs checked |
+| 2026-12-13 | random-3sat n=100 / 150 / 200 | 0.10 / 0.6 / 84 s | n/a | n/a | 4.26 clauses per var |
+| 2026-12-13 | bv-comm 8 / 16 | 70 / 318 ms | n/a | n/a | kernel-checked unsat |
+| 2026-12-13 | bv-add-zero 16 | 6 ms | n/a | n/a | kernel-checked unsat |
+
+Clause minimization was added after this run: it is a large win on some
+instances (3sat n=150: 1.5 s -> 0.6 s), neutral on n=200, and a loss on
+bv-comm 16 (218 -> 318 ms). It is kept as a standard technique, with the
+mixed numbers recorded honestly.
 
 Z3 and cvc5 are not installed on this machine, so the table is a Vouch-only
 baseline for now. Every `unsat` above came with a proof the kernel accepted.
